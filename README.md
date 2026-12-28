@@ -4,6 +4,8 @@ Hiring software that does about 80% of the work. The system reads CVs, scores ca
 
 Plain HTML/CSS/JS. No build step, no login, works on GitHub Pages.
 
+**Live:** [Demo](https://sbhawani4845-boop.github.io/hrms-app/?mode=demo) · [Try it](https://sbhawani4845-boop.github.io/hrms-app/?mode=try)
+
 This is a standalone repository. It does not depend on the Business Solution website or on the other apps (CRM, Accounting, ERP, Dashboards), and each of those gets its own repository.
 
 ## Two ways in
