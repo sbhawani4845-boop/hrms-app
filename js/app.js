@@ -7,7 +7,9 @@
   "use strict";
   var E = HR.engine;
   var params = new URLSearchParams(location.search);
-  var MODE = params.get("mode") === "demo" ? "demo" : "try";
+  var cfg = HR.config || {}, pm = params.get("mode");
+  // demo / try run in the browser with sample data; live signs in to the real database
+  var MODE = pm === "demo" ? "demo" : pm === "try" ? "try" : (pm === "app" || (cfg.supabaseUrl && cfg.supabaseAnonKey)) ? "live" : "try";
   HR.views = {}; HR.sgTypes = {};
   var state = { route: "home", sub: {} };
 
@@ -92,8 +94,8 @@
   var NAV = [
     ["home", "Home", "⌂"], ["me", "My space", "☺"], ["org", "Organization", "▦"], ["people", "People", "👥"], ["manpower", "Manpower plan", "▤"],
     ["hiring", "Hiring", "✚"], ["attendance", "Attendance & leave", "◷"], ["payroll", "Payroll", "₹"], ["performance", "Performance", "◎"],
-    ["docs", "Letters & policies", "✉"], ["audit", "Audit log", "☰"]
-  ];
+    ["docs", "Letters & policies", "✉"], ["access", "Users & access", "🔑"], ["audit", "Audit log", "☰"]
+  ].filter(function (n) { return n[0] !== "access" || MODE === "live"; });
   var BOTTOM = ["home", "me", "people", "attendance"];
   // Who sees what. HR roles see everything; others get a focused app.
   var ACCESS = { Employee: ["me"], Manager: ["me", "people", "attendance", "performance", "hiring"], Recruiter: ["me", "people", "manpower", "hiring", "docs"] };
@@ -123,7 +125,13 @@
     var d = D();
     $("#companyName").textContent = d.company ? d.company.name : "New company";
     $("#userSelect").innerHTML = d.users.map(function (u) { return '<option value="' + u.id + '"' + (u.id === d.currentUser ? " selected" : "") + ">" + esc(u.name) + " · " + esc(u.role) + "</option>"; }).join("");
-    $("#modePill").textContent = MODE === "demo" ? "Demo" : "Try";
+    $("#modePill").textContent = MODE === "demo" ? "Demo" : MODE === "live" ? "Live" : "Try";
+    if (MODE === "live") {
+      var u = HR.service.user() || {}, st = HR.backend.status();
+      $("#modebar").innerHTML = '<span>Signed in as <b>' + esc(u.name || "") + "</b> · " + esc(u.role || "") + ' <span class="save-state s-' + st.state + '" id="saveState">' + saveText(st) + "</span></span>" +
+        '<span class="modebar-actions"><button class="btn btn-ghost btn-sm" id="switchCompany">Switch company</button><button class="btn btn-ghost btn-sm" id="signOut">Sign out</button></span>';
+      return;
+    }
     $("#modebar").innerHTML = MODE === "demo"
       ? '<span><b>Guided demo</b> · sample company, resets every visit</span><span class="modebar-actions"><button class="btn btn-ghost btn-sm" id="restartTour">Restart tour</button><a class="btn btn-primary btn-sm" href="?mode=try">Try it yourself →</a></span>'
       : '<span><b>Test version</b> · saved only in this browser</span><span class="modebar-actions"><a class="btn btn-ghost btn-sm" href="?mode=demo">Watch demo</a><button class="btn btn-ghost btn-sm" id="startFresh">Set up my company</button><button class="btn btn-ghost btn-sm" id="resetData">Reset sample data</button></span>';
@@ -133,6 +141,9 @@
     if (e.target.id === "resetData") confirmBox("Reset sample data?", "Everything you added or changed in this browser will be replaced with the sample company.", "Reset", function () { HR.store.reset(); toast("Sample data restored"); go("home"); });
     if (e.target.id === "startFresh") confirmBox("Set up your own company?", "This clears the sample company in this browser and opens the 4-step setup. You can bring the sample back with Reset sample data.", "Start setup", function () { HR.store.startFresh(); go("setup"); });
     if (e.target.id === "restartTour" && HR.tour) HR.tour.start();
+    if (e.target.id === "signOut") HR.auth.signOut();
+    if (e.target.id === "switchCompany") HR.auth.switchCompany();
+    if (e.target.id === "retrySave") HR.backend.flush().catch(function () {});
   });
   function confirmBox(title, text, okLabel, fn, danger) {
     openModal(title, '<p class="muted">' + esc(text) + '</p><div class="form-actions"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn ' + (danger ? "btn-danger" : "btn-primary") + '" id="okBtn">' + esc(okLabel) + "</button></div>", function (b) {
@@ -261,11 +272,22 @@
   };
 
   /* ---------- boot (after all view files have loaded) ---------- */
+  function saveText(st) {
+    return st.state === "saving" ? "· saving…" : st.state === "error" ? '· not saved: ' + esc(st.error) + ' <button class="link small" id="retrySave">Retry</button>' : "· all changes saved";
+  }
   HR.boot = function () {
-    HR.store.init(MODE);
-    HR.store.onChange(function () { if (state.route !== "setup" || D().company) render(); });
     setTheme(document.documentElement.getAttribute("data-theme") || "neon");
     document.body.classList.add("mode-" + MODE);
+    if (MODE === "live") {
+      HR.backend.onStatus(function (st) { var el = $("#saveState"); if (el) { el.className = "save-state s-" + st.state; el.innerHTML = saveText(st); } });
+      HR.auth.start(function (data) { HR.store.initWith(data, HR.backend.queue); start(); });
+      return;
+    }
+    HR.store.init(MODE);
+    start();
+  };
+  function start() {
+    HR.store.onChange(function () { if (state.route !== "setup" || D().company) render(); });
     var s = params.get("site") || (HR.config && HR.config.websiteUrl);
     if (s && /^https?:\/\//.test(s)) $("#logoLink").href = s;
     fromHash(); render();

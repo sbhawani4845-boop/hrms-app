@@ -9,7 +9,9 @@
   HR.views.me = {
     render: function () {
       var d = h.D(), e = S.me();
-      if (!e) return '<div class="view-head"><div><h2>My space</h2></div></div>' + h.empty("No employee profile linked.", "Pick a person in “Acting as” (top right) to see their self-service screen, or add yourself in People.");
+      if (!e) return '<div class="view-head"><div><h2>My space</h2></div></div>' + h.empty("No employee profile linked.", HR.ui.MODE === "live"
+        ? "Your account isn't linked to an employee record yet. HR can link it in Users & access (add yourself in People first if needed)."
+        : "Pick a person in “Acting as” (top right) to see their self-service screen, or add yourself in People.");
       var now = new Date(), today = A.dkey(now);
       var ps = d.punches.filter(function (p) { return p.empId === e.id && A.dkey(p.at) === today; }).map(function (p) { return p.at; }).sort();
       var inNow = ps.length % 2 === 1, off = A.isOff(today, d.company, d.holidays);

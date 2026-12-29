@@ -1,0 +1,4 @@
+# Attendance machines can't send a login token, so this function is public.
+# It only accepts punches from machines whose serial number is registered in the app.
+[functions.iclock]
+verify_jwt = false

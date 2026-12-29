@@ -7,7 +7,7 @@
 (function (HR) {
   "use strict";
   var E = HR.engine;
-  var data = null, key = "bs-hrms-try", listeners = [], mode = "try";
+  var data = null, key = "bs-hrms-try", listeners = [], mode = "try", persist = null;
 
   function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function nowIso() { return new Date().toISOString(); }
@@ -22,11 +22,18 @@
       if (data.company) { refreshManpower(); refreshPayroll(); detectMissingPunches(); }
       store.save(true);
     },
+    // Live mode: data comes from the backend and every save is handed to persistFn
+    initWith: function (d, persistFn) {
+      mode = "live"; data = d; persist = persistFn;
+      if (data.company) { refreshManpower(); refreshPayroll(); detectMissingPunches(); }
+      store.save(true);
+    },
     reset: function () { data = HR.seed.build(); store.save(); },
     startFresh: function () { data = HR.seed.blank(); store.save(); },
     get: function () { return data; },
     save: function (silent) {
-      try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { /* storage full or blocked: keep in memory */ }
+      if (persist) persist(data);
+      else try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { /* storage full or blocked: keep in memory */ }
       if (!silent) listeners.forEach(function (fn) { fn(); });
     },
     onChange: function (fn) { listeners.push(fn); }

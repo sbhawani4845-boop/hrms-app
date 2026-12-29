@@ -446,3 +446,22 @@ select option { background: var(--card); color: var(--text); }
 @media (max-width: 640px) { .modebar { flex-direction: column; align-items: flex-start; gap: 6px; } .modebar-actions { flex-wrap: wrap; } }
 @media (max-width: 640px) { .acting { display: flex; } .acting span { display: none; } .acting select { max-width: 150px; font-size: 0.78rem; } }
 .top .acting select { background: transparent; color: inherit; border-color: color-mix(in srgb, currentColor 35%, transparent); }
+
+/* ---------- live app: sign-in screens ---------- */
+.auth { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 1rem; background: var(--bg); overflow: auto; }
+.auth[hidden] { display: none; }
+body.auth-open { overflow: hidden; }
+.auth-card { width: min(420px, 100%); padding: 1.6rem 1.5rem; }
+.auth-card h2 { margin: 0.4rem 0 0.3rem; }
+.auth-card > p { margin: 0 0 1rem; font-size: 0.9rem; }
+.auth-brand { display: flex; align-items: center; gap: 10px; font-family: var(--heading-font); margin-bottom: 0.8rem; }
+.auth-btn { width: 100%; justify-content: center; margin-top: 0.3rem; }
+.auth-links { text-align: center; margin: 0.9rem 0 0; }
+.auth-foot { text-align: center; margin-top: 1.2rem; padding-top: 0.9rem; border-top: 1px solid var(--border); color: var(--muted); }
+.auth .pick { grid-template-columns: 1fr; }
+.auth-spin { width: 32px; height: 32px; margin: 1rem auto; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--primary); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.mode-live .acting { display: none !important; }
+.save-state { color: var(--muted); font-size: 0.82rem; }
+.save-state.s-error { color: var(--bad); }
+.save-state.s-saving { color: var(--warn); }

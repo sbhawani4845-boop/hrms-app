@@ -1,17 +1,18 @@
-# Business Solution HRMS (v1.0)
+# Business Solution HRMS (v1.1)
 
 End-to-end HR software where the system does about 80% of the work. It sets up your organization from an industry template, makes employee codes, turns attendance-machine punches into pay days, prepares payroll, scores candidates, drafts letters and suggests ratings. You approve or change each suggestion with one click.
 
-Plain HTML/CSS/JS. No build step, no login, works on GitHub Pages, installable on phones.
+Plain HTML/CSS/JS on GitHub Pages, installable on phones. The live app signs in to a Supabase (PostgreSQL) database; the demo and test versions need no login.
 
 **Live:** [Demo](https://sbhawani4845-boop.github.io/hrms-app/?mode=demo) · [Try it](https://sbhawani4845-boop.github.io/hrms-app/?mode=try)
 
 This is a standalone repository. It does not depend on the Business Solution website or on the other apps (CRM, Accounting, ERP, Dashboards); each of those gets its own repository.
 
-## Two ways in
+## Three ways in
 
 | Mode | URL | What it does |
 |---|---|---|
+| Live app | `/` (or `?mode=app`) | Sign in with email + password. Real data in the database, shared by everyone in the company, each person seeing what their role allows. |
 | Demo | `?mode=demo` | Guided 16-step tour over a sample company. Resets on every visit. |
 | Try | `?mode=try` | Full test version with the sample company, saved in this browser (localStorage). **Set up my company** starts from zero; **Reset sample data** brings the sample back. |
 
@@ -42,11 +43,41 @@ Templates: IT & Services, Manufacturing, Retail, Trading & Distribution.
 
 **Who sees what** ("Acting as" in the header is a stand-in for login): HR sees everything; a Manager sees My space, People, Hiring, Attendance and Performance; a Recruiter sees My space, People, Manpower, Hiring and Letters; an Employee sees only My space.
 
+## Live app: database and login (Supabase)
+
+**One-time setup**
+1. Create a Supabase project (region Mumbai). Put its Project URL and *publishable/anon* key in `js/config.js` (both are public by design; never put the `service_role` / secret key in the app).
+2. SQL Editor → paste `supabase/schema.sql` → Run. It creates the tables, the access rules and the sign-up functions; it is safe to run again.
+3. Authentication → URL Configuration: Site URL = your app address (e.g. `https://sbhawani4845-boop.github.io/hrms-app/`); add `http://127.0.0.1:8766/` to Redirect URLs for local testing. Keep "Confirm email" on: invites are only accepted from confirmed emails.
+
+**How people get in**
+- The first person creates an account, names the company and becomes its **HR Manager**, then runs the same 4-step setup.
+- HR invites others in **Users & access** (one by one, or "Invite all" for every employee with an email: managers get the Manager role, the rest Employee). Invitees create an account with that email and land in the company automatically, linked to their employee record. Nothing to send but the app link.
+- Forgot password sends a reset link.
+
+**Who can see and change what** (enforced by the database, not just the screens)
+
+| Role | Sees | Can change |
+|---|---|---|
+| HR Manager / HR Admin | everything in the company | everything |
+| Manager | directory, structure, policies; their team's punches, leave and reviews; hiring | approve/reject their team's leave, reviews, hiring |
+| Recruiter | directory, structure, policies; hiring | jobs, candidates, interviews |
+| Employee | directory, structure, policies; their own punches, leave, letters, reviews, payslips, salary | own app punches, leave requests, policy acknowledgements |
+
+Salary, PAN, UAN and bank details are stored separately and readable only by HR and the person. Payroll runs are HR-only; each employee gets their own payslip record.
+
+**How data is stored:** one `records` table (`company_id, coll, id, emp_id, manager_id, data jsonb`) plus `companies`, `members` and `invites`. The app loads the company after sign-in and saves only the records that changed, about half a second after each action ("all changes saved" in the bar). Punches load for the current and previous two months; the audit log shows the latest 500 entries.
+
+**Moving to AWS later:** everything is plain PostgreSQL. Export with `pg_dump` into RDS/Aurora, replace Supabase login with Cognito (the only Supabase-specific SQL is `auth.uid()`), put a small API (API Gateway + Lambda) in front, and rewrite `js/backend.js` — no other app file talks to the database.
+
 ## Attendance machines
 
 Today (no server needed): export the punch log from the machine (USB or its software) and import it on **Attendance → Machines → Import punch file**. Any CSV/text line with the machine user ID and a date-time is read (ZKTeco and eSSL exports included; `yyyy-mm-dd` and `dd/mm/yyyy`). Each employee's **Machine ID** links their punches; unknown IDs are listed; duplicates are skipped. **Sync now** simulates a pull.
 
-With the backend (next phase): ZKTeco/eSSL machines support "ADMS push" — the machine posts every punch to a server URL in real time. The plan is a small endpoint (`/iclock/cdata`) that receives punches and writes them through the same `importPunches` service, so the screens do not change.
+Live push (ADMS): ZKTeco/eSSL machines can post every punch to a server in real time. `supabase/functions/iclock` receives them, matches the machine by serial number (Attendance → Machines) and the person by Machine ID or employee code, and saves the punch (machines send local time; India +05:30 by default).
+- Deploy: `supabase functions deploy iclock` (uses `supabase/config.toml`, which makes it callable without a login token, as machines can't send one).
+- Machines always call `/iclock/...` on the server address and many only speak plain HTTP, so they go through the free Cloudflare relay in `relay/worker.js` (setup steps are at the top of that file). On each machine: Server = your relay domain, Cloud/ADMS on.
+- Only registered serial numbers are accepted. Serial numbers are printed on the machines, so for more safety restrict the relay to your offices' IP addresses.
 
 ## Mobile app plan
 
@@ -68,9 +99,13 @@ hrms-app/
   js/payroll.js         salary structure, PF/ESI/PT/TDS, monthly run
   js/docs.js            letter templates, amount in words, KPI scoring
   js/seed.js            sample company (dates relative to today)
-  js/store.js           store (localStorage) + service: every action, validation, audit, suggestions
+  js/store.js           store + service: every action, validation, audit, suggestions
+  js/backend.js         live database adapter (Supabase today; the one file to change for AWS)
+  js/auth.js            sign-in, sign-up, password reset, company picker
+  supabase/schema.sql   tables, access rules, sign-up functions
+  supabase/functions/iclock  attendance-machine push endpoint · relay/worker.js  HTTP relay for machines
   js/app.js             shell: router, nav, modal, toast, Home inbox, audit
-  js/views/*.js         one file per module
+  js/views/*.js         one file per module (access.js = Users & access, live app only)
   js/tour.js            guided demo
 ```
 
@@ -95,12 +130,13 @@ Not done yet, on purpose. When the demo goes on the website: set `websiteUrl` in
 ## Important
 
 - Payroll and tax rules are simplified for a demo (major states' professional tax, new tax regime only, no LWF, gratuity or arrears). Check with your CA before paying real salaries.
-- Data stays in the browser: no accounts, no server, nothing is sent anywhere. Clearing browser data clears it.
+- Demo and test versions keep data in the browser only. The live app stores data in your Supabase project (back it up from the Supabase dashboard).
 
 ## Not built yet
 
-- Real login, roles and permissions on a server; multi-company.
-- Live machine push (ADMS) and GPS punch — need the backend.
+- Mobile OTP, Google sign-in and employee code + PIN logins (email + password only for now).
+- GPS / selfie punch; native mobile app (Capacitor).
+- Two HR users editing the same record at the same moment: the last save wins (live updates between screens come later).
 - Email / WhatsApp sending of letters, payslips and interview invites.
 - CV and document file upload (PDF/DOCX); e-signature on letters.
 - Full statutory filings (ECR file for PF, ESI return, Form 16), old tax regime, investment declarations.

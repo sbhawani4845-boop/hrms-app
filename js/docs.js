@@ -6,8 +6,8 @@
   "use strict";
   var E = HR.engine;
 
-  function inr(n) { return "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN"); }
-  function lakh(n) { return "₹" + (Math.round((Number(n) || 0) / 10000) / 10).toLocaleString("en-IN") + " L"; }
+  function inr(n) { if (n == null || n === "") return "—"; return "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN"); }
+  function lakh(n) { if (n == null || n === "") return "—"; return "₹" + (Math.round((Number(n) || 0) / 10000) / 10).toLocaleString("en-IN") + " L"; }
 
   var ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
   var TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];

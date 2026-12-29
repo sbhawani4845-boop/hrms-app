@@ -71,7 +71,7 @@
     return '<div class="setup card"><div class="setup-head"><h2>Set up your company</h2><p class="muted">4 short steps. The system fills in most of it.</p>' +
       '<ol class="steps">' + steps.map(function (s, i) { return '<li class="' + (i + 1 === W.step ? "on" : i + 1 < W.step ? "done" : "") + '"><span>' + (i + 1 < W.step ? "✓" : i + 1) + "</span>" + s + "</li>"; }).join("") + "</ol></div>" +
       '<div class="setup-body" id="setupBody">' + body + "</div>" + h.errorBox(W.errors) +
-      '<div class="form-actions">' + (W.step > 1 ? '<button class="btn btn-ghost" id="setupBack">Back</button>' : (HR.store.get().employees.length ? "" : '<button class="btn btn-ghost" id="setupSample">Use the sample company instead</button>')) +
+      '<div class="form-actions">' + (W.step > 1 ? '<button class="btn btn-ghost" id="setupBack">Back</button>' : (HR.store.get().employees.length || HR.ui.MODE === "live" ? "" : '<button class="btn btn-ghost" id="setupSample">Use the sample company instead</button>')) +
       (W.step < 4 ? '<button class="btn btn-primary" id="setupNext">Next</button>' : '<button class="btn btn-ghost" id="setupSkip">Skip people</button><button class="btn btn-primary" id="setupDone">Finish setup</button>') + "</div></div>";
   }
 
