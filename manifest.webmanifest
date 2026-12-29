@@ -1,0 +1,13 @@
+{
+  "name": "Business Solution HRMS",
+  "short_name": "HRMS",
+  "description": "People, attendance, payroll, hiring and letters. The system does 80% of the work; you approve.",
+  "start_url": "./?mode=try#/me",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0d18",
+  "theme_color": "#0b0d18",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

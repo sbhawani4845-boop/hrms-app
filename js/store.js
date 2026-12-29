@@ -1,72 +1,243 @@
 /* =========================================================
    HRMS store + service layer.
-   - store: persistence (localStorage today; swap for fetch() to a backend later)
-   - service: every workflow action. The UI only calls HR.service.*
-   Each action validates first, writes, then logs to the audit trail.
+   - store: persistence (localStorage today; swap for API calls later)
+   - service: every action in every module. The UI only calls HR.service.*
+   Each action checks first, writes, then logs to the audit trail.
    ========================================================= */
 (function (HR) {
   "use strict";
   var E = HR.engine;
-  var data = null, key = "bs-hrms-try", listeners = [];
+  var data = null, key = "bs-hrms-try", listeners = [], mode = "try";
 
   function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function nowIso() { return new Date().toISOString(); }
+  function find(coll, id) { return E.findById(data[coll], id); }
 
   var store = {
-    init: function (mode) {
-      key = mode === "demo" ? "bs-hrms-demo" : "bs-hrms-try";
+    init: function (m) {
+      mode = m; key = m === "demo" ? "bs-hrms-demo" : "bs-hrms-try";
       var raw = null;
-      if (mode !== "demo") { try { raw = JSON.parse(localStorage.getItem(key)); } catch (e) { raw = null; } }
+      if (m !== "demo") { try { raw = JSON.parse(localStorage.getItem(key)); } catch (e) { raw = null; } }
       data = raw && raw.version === HR.seed.VERSION ? raw : HR.seed.build();
-      store.save();
+      if (data.company) { refreshManpower(); refreshPayroll(); detectMissingPunches(); }
+      store.save(true);
     },
     reset: function () { data = HR.seed.build(); store.save(); },
+    startFresh: function () { data = HR.seed.blank(); store.save(); },
     get: function () { return data; },
-    save: function () {
+    save: function (silent) {
       try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) { /* storage full or blocked: keep in memory */ }
-      listeners.forEach(function (fn) { fn(); });
+      if (!silent) listeners.forEach(function (fn) { fn(); });
     },
     onChange: function (fn) { listeners.push(fn); }
   };
 
+  /* ---------- core helpers ---------- */
   function user() { return E.findById(data.users, data.currentUser) || data.users[0]; }
-  function log(action, detail) {
-    data.audit.unshift({ id: uid("a"), at: nowIso(), by: user().name, action: action, detail: detail });
+  function log(action, detail) { data.audit.unshift({ id: uid("a"), at: nowIso(), by: user().name, action: action, detail: detail }); }
+  function suggest(s) {
+    s.id = uid("s"); s.status = "pending"; s.createdAt = nowIso();
+    data.suggestions.unshift(s); return s;
   }
-  function cand(id) { return E.findById(data.candidates, id); }
-  function job(id) { return E.findById(data.jobs, id); }
-  function closeSuggestions(candidateId, status, exceptId) {
-    data.suggestions.forEach(function (s) {
-      if (s.candidateId === candidateId && s.status === "pending" && s.id !== exceptId) { s.status = status; s.resolvedAt = nowIso(); s.resolvedBy = user().name; }
-    });
+  function resolve(s, status) { s.status = status; s.resolvedAt = nowIso(); s.resolvedBy = user().name; }
+  function closeSuggestions(match, status) {
+    data.suggestions.forEach(function (s) { if (s.status === "pending" && match(s)) resolve(s, status); });
   }
+  function cand(id) { return find("candidates", id); }
+  function job(id) { return find("jobs", id); }
+  function emp(id) { return find("employees", id); }
   function fmt(iso) { return HR.fmtDate ? HR.fmtDate(iso) : iso; }
+  function names(ids) { return (ids || []).map(function (id) { var p = emp(id); return p ? p.name : id; }).join(", "); }
+  function roleTitle(id) { var r = find("roles", id); return r ? r.title : ""; }
 
-  /* ----- suggestion builders (also used by the seed) ----- */
+  /* ---------- suggestion builders ---------- */
   function suggestDecision(c) {
     var j = job(c.jobId), r = E.score(c, j), d = E.decide(r.score);
     c.match = { score: r.score, reason: r.reason };
-    data.suggestions.unshift({ id: uid("s"), type: d, candidateId: c.id, jobId: c.jobId, score: r.score,
-      reason: r.reason, status: "pending", createdAt: nowIso() });
+    return suggest({ type: d, module: "hiring", candidateId: c.id, jobId: c.jobId, score: r.score, reason: r.reason });
   }
   function suggestSchedule(c) {
     var j = job(c.jobId); if (!j) return null;
     var slots = E.freeSlots(c.id, j.panel, data, { limit: 4 });
-    if (!slots.length) {
-      data.suggestions.unshift({ id: uid("s"), type: "schedule", candidateId: c.id, jobId: c.jobId, start: null, panel: j.panel.slice(),
-        reason: "No common free slot in the next 14 days. Pick a time manually.", status: "pending", createdAt: nowIso() });
-      return null;
-    }
-    var s = { id: uid("s"), type: "schedule", candidateId: c.id, jobId: c.jobId, start: slots[0], panel: j.panel.slice(),
-      reason: E.slotReason(slots, j.panel, data), status: "pending", createdAt: nowIso() };
-    data.suggestions.unshift(s);
-    return s;
+    return suggest({ type: "schedule", module: "hiring", candidateId: c.id, jobId: c.jobId, start: slots[0] || null, panel: j.panel.slice(),
+      reason: slots.length ? E.slotReason(slots, j.panel, data) : "No common free slot in the next 14 days. Pick a time manually." });
   }
+  function suggestOffer(c) {
+    var j = job(c.jobId), role = j && find("roles", j.roleId);
+    if (!c.offer) {
+      var d = new Date(); d.setDate(d.getDate() + 21);
+      var mid = role ? Math.round((role.ctcMin + role.ctcMax) / 2 / 10000) * 10000 : 600000;
+      c.offer = { ctc: mid, doj: HR.att.dkey(d) };
+    }
+    var band = role ? " · role band " + HR.docs.lakh(role.ctcMin) + "–" + HR.docs.lakh(role.ctcMax) : "";
+    return suggest({ type: "offer", module: "hiring", candidateId: c.id, jobId: c.jobId,
+      reason: "Offer letter drafted: " + HR.docs.lakh(c.offer.ctc) + " CTC, joining " + HR.docs.fmtDay(c.offer.doj) + band });
+  }
+  function suggestOnboard(c) {
+    var j = job(c.jobId); if (!j) return null;
+    var br = find("branches", j.branchId) || data.branches[0];
+    var mgr = HR.org.suggestManager(j.roleId, br && br.id, data);
+    var code = HR.org.nextCode(data.company, data.employees, br, c.offer && c.offer.doj);
+    return suggest({ type: "onboard", module: "hiring", candidateId: c.id, jobId: c.jobId,
+      payload: { code: code, managerId: mgr ? mgr.id : "", branchId: br ? br.id : "", roleId: j.roleId },
+      reason: "Code " + code + " · " + roleTitle(j.roleId) + " · reports to " + (mgr ? mgr.name : "—") + " · appointment letter ready" });
+  }
+  function refreshManpower() {
+    if (!data.company) return;
+    HR.org.manpower(data).forEach(function (m) {
+      var pend = data.suggestions.filter(function (s) { return s.type === "requisition" && s.status === "pending" && s.roleId === m.role.id; })[0];
+      var dismissed = data.suggestions.some(function (s) { return s.type === "requisition" && s.roleId === m.role.id && s.status === "changed" && s.gap === m.gap; });
+      if (m.gap > 0 && !m.openJobs && !pend && !dismissed) {
+        suggest({ type: "requisition", module: "manpower", roleId: m.role.id, gap: m.gap,
+          reason: m.filled + " of " + m.approved + " approved positions filled · no open job yet. Open a job with skills and interview panel pre-filled?" });
+      }
+      if (pend && (m.gap === 0 || m.openJobs)) resolve(pend, "dismissed");
+    });
+  }
+  function payrollMonth() {
+    var now = new Date(), y = now.getFullYear(), m = now.getMonth();
+    var key = function (yy, mm) { return yy + "-" + String(mm + 1).padStart(2, "0"); };
+    var prev = new Date(y, m - 1, 1);
+    var done = function (k) { return data.payruns.some(function (p) { return p.month === k && p.status === "approved"; }); };
+    if (!done(key(prev.getFullYear(), prev.getMonth()))) return { y: prev.getFullYear(), m: prev.getMonth() };
+    if (now.getDate() >= 25 && !done(key(y, m))) return { y: y, m: m };
+    return null;
+  }
+  function refreshPayroll() {
+    if (!data.company || !data.employees.length) return;
+    var pm = payrollMonth(); if (!pm) return;
+    var k = pm.y + "-" + String(pm.m + 1).padStart(2, "0");
+    if (data.suggestions.some(function (s) { return s.type === "payroll" && s.month === k && s.status === "pending"; })) return;
+    var run = HR.pay.computeRun(pm.y, pm.m, data), b = HR.pay.blocking(run), fl = run.lines.filter(function (l) { return l.flags.length; }).length;
+    suggest({ type: "payroll", module: "payroll", month: k, year: pm.y, mon: pm.m,
+      reason: run.totals.count + " employees · net " + HR.docs.inr(run.totals.net) + " · " + fl + " flagged for review" + (b.length ? " · " + b.length + " blocking issue(s)" : "") });
+  }
+  function detectMissingPunches() {
+    if (!data.employees.length) return;
+    var today = HR.att.dkey(new Date());
+    data.employees.forEach(function (e) {
+      if (e.status !== "active") return;
+      var map = HR.att.punchesByDay(data, e.id);
+      for (var i = 1; i <= 7; i++) {
+        var d = new Date(); d.setDate(d.getDate() - i); var k = HR.att.dkey(d);
+        var st = HR.att.dayStatus(e, k, map[k], data, today);
+        if (st.code !== "MP") continue;
+        if (data.suggestions.some(function (s) { return s.type === "regularize" && s.empId === e.id && s.date === k; })) continue;
+        suggest({ type: "regularize", module: "attendance", empId: e.id, date: k, title: "Regularise " + e.name + "'s missing punch",
+          reason: "Punched in at " + HR.att.hm(st.inAt) + " on " + HR.docs.fmtDay(k) + " but no punch-out. Mark as present?" });
+      }
+    });
+  }
+  function after() { refreshManpower(); }
 
   var service = {
     setUser: function (id) { data.currentUser = id; store.save(); },
+    me: function () { return emp(user().empId); },
+    user: user,
 
-    /* ----- jobs ----- */
+    /* ===== company & structure ===== */
+    setupCompany: function (w) {
+      var errs = [];
+      if (!String(w.name || "").trim()) errs.push("Company name is required.");
+      if (!(w.branches || []).length) errs.push("Add at least one branch.");
+      if (errs.length) return { ok: false, errors: errs };
+      var t = HR.org.fromTemplate(w.industry);
+      var keep = w.roleIds ? t.roles.filter(function (r) { return w.roleIds.indexOf(r.id) > -1; }) : t.roles;
+      data.company = { name: w.name.trim(), legalName: w.legalName || w.name.trim(), industry: w.industry, codePrefix: (w.codePrefix || w.name.replace(/[^A-Za-z]/g, "").slice(0, 3)).toUpperCase(),
+        codePattern: w.codePattern || "{PREFIX}-{SEQ}", weeklyOff: w.weeklyOff || [0], fyStartMonth: 4, setupDone: true };
+      data.functions = t.functions; data.departments = t.departments; data.sections = t.sections; data.roles = keep;
+      data.branches = w.branches.map(function (b) { return { id: uid("b"), name: b.name || b.city, code: (b.code || b.city.slice(0, 3)).toUpperCase(), city: b.city, state: HR.org.stateOf(b.city), address: b.city }; });
+      log("Company set up", data.company.name + " · " + w.industry + " template · " + data.roles.length + " roles · " + data.branches.length + " branch(es)");
+      store.save();
+      return { ok: true };
+    },
+    saveCompany: function (c) {
+      if (!String(c.name || "").trim()) return { ok: false, errors: ["Company name is required."] };
+      Object.assign(data.company, c); log("Edited company settings", data.company.name); store.save(); return { ok: true };
+    },
+    saveBranch: function (b) {
+      var errs = [];
+      if (!String(b.name || "").trim()) errs.push("Branch name is required.");
+      if (!String(b.city || "").trim()) errs.push("City is required.");
+      if (!String(b.code || "").trim()) errs.push("Short code is required (used in employee codes).");
+      data.branches.forEach(function (o) { if (o.id !== b.id && o.code.toUpperCase() === String(b.code).toUpperCase()) errs.push("Code " + o.code + " is already used by " + o.name + "."); });
+      if (errs.length) return { ok: false, errors: errs };
+      b.code = b.code.toUpperCase(); b.state = b.state || HR.org.stateOf(b.city);
+      if (b.id) Object.assign(find("branches", b.id), b); else { b.id = uid("b"); data.branches.push(b); }
+      log("Saved branch", b.name + " (" + b.code + ")"); store.save(); return { ok: true };
+    },
+    // kind: functions | departments | sections
+    saveUnit: function (kind, u) {
+      var parentKey = { departments: "functionId", sections: "departmentId" }[kind];
+      var errs = [];
+      if (!String(u.name || "").trim()) errs.push("Name is required.");
+      if (parentKey && !u[parentKey]) errs.push("Pick where it belongs.");
+      data[kind].forEach(function (o) { if (o.id !== u.id && o.name.toLowerCase() === String(u.name).trim().toLowerCase() && (!parentKey || o[parentKey] === u[parentKey])) errs.push(u.name + " already exists there."); });
+      if (errs.length) return { ok: false, errors: errs };
+      if (u.id) Object.assign(find(kind, u.id), u); else { u.id = uid(kind[0]); data[kind].push(u); }
+      log("Saved " + kind.replace(/s$/, ""), u.name); store.save(); return { ok: true };
+    },
+    deleteUnit: function (kind, id) {
+      var used = kind === "functions" ? data.departments.some(function (d) { return d.functionId === id; }) :
+        kind === "departments" ? data.sections.some(function (s) { return s.departmentId === id; }) :
+        kind === "sections" ? data.roles.some(function (r) { return r.sectionId === id; }) :
+        kind === "roles" ? data.employees.some(function (e) { return e.roleId === id && e.status !== "exited"; }) || data.jobs.some(function (j) { return j.roleId === id && j.status !== "closed"; }) :
+        kind === "branches" ? data.employees.some(function (e) { return e.branchId === id && e.status !== "exited"; }) : false;
+      if (used) return { ok: false, errors: ["It is still in use. Move what is under it first."] };
+      var it = find(kind, id); data[kind] = data[kind].filter(function (x) { return x.id !== id; });
+      log("Deleted " + kind.replace(/s$/, ""), it ? (it.name || it.title) : id); store.save(); return { ok: true };
+    },
+    saveRole: function (r) {
+      var errs = [];
+      if (!String(r.title || "").trim()) errs.push("Role title is required.");
+      if (!r.sectionId) errs.push("Pick the section this role sits in.");
+      if (!(r.bandwidth.positions >= 0)) errs.push("Approved positions must be 0 or more.");
+      if (r.ctcMin && r.ctcMax && Number(r.ctcMin) > Number(r.ctcMax)) errs.push("CTC band: minimum is above maximum.");
+      var w = (r.kras || []).reduce(function (s, k) { return s + Number(k.weight || 0); }, 0);
+      if ((r.kras || []).length && w !== 100) errs.push("KRA weights add up to " + w + "%. They must total 100%.");
+      data.roles.forEach(function (o) { if (o.id !== r.id && o.title.toLowerCase() === String(r.title).trim().toLowerCase()) errs.push("A role called " + o.title + " already exists."); });
+      if (errs.length) return { ok: false, errors: errs };
+      if (r.id) Object.assign(find("roles", r.id), r); else { r.id = uid("r"); data.roles.push(r); }
+      log("Saved role", r.title + " · " + r.bandwidth.positions + " position(s)"); after(); store.save(); return { ok: true, role: r };
+    },
+
+    /* ===== people ===== */
+    previewCode: function (branchId, doj) { return HR.org.nextCode(data.company, data.employees, find("branches", branchId), doj); },
+    saveEmployee: function (e) {
+      e.phone = E.normPhone(e.phone); e.pan = String(e.pan || "").toUpperCase(); e.ctc = e.ctc === "" ? 0 : Number(e.ctc);
+      if (e.bank) e.bank.ifsc = String(e.bank.ifsc || "").toUpperCase();
+      var errs = HR.org.validateEmployee(e, data);
+      if (errs.length) return { ok: false, errors: errs };
+      if (e.id) { var cur = emp(e.id); Object.assign(cur, e); log("Edited employee", cur.code + " " + cur.name); store.save(); return { ok: true, employee: cur }; }
+      e.id = uid("e"); e.code = e.code || HR.org.nextCode(data.company, data.employees, find("branches", e.branchId), e.doj);
+      e.status = e.status || "active"; e.shiftId = e.shiftId || (data.shifts[0] && data.shifts[0].id); e.leave = e.leave || { CL: 12, SL: 12, EL: 0 };
+      e.deviceId = e.deviceId || String(100 + data.employees.length + 1);
+      data.employees.push(e);
+      log("Created employee", e.code + " " + e.name + " · " + roleTitle(e.roleId));
+      after(); store.save();
+      return { ok: true, employee: e };
+    },
+    bulkAdd: function (list) {
+      var added = [], failed = [];
+      list.forEach(function (row) {
+        var e = Object.assign({ doj: HR.att.dkey(new Date()) }, row);
+        if (!e.managerId) { var m = HR.org.suggestManager(e.roleId, e.branchId, data); e.managerId = m ? m.id : ""; }
+        delete e.notes;
+        var r = service.saveEmployee(e);
+        if (r.ok) added.push(r.employee); else failed.push({ row: row, errors: r.errors });
+      });
+      return { added: added, failed: failed };
+    },
+    exitEmployee: function (id, lwd, reason) {
+      var e = emp(id); if (!lwd) return { ok: false, errors: ["Pick the last working day."] };
+      var reports = data.employees.filter(function (x) { return x.managerId === id && x.status !== "exited"; });
+      if (reports.length) return { ok: false, errors: [e.name + " still has " + reports.length + " direct report(s). Assign them a new manager first."] };
+      e.status = "exited"; e.lwd = lwd; e.exitReason = reason || "";
+      log("Employee exit", e.code + " " + e.name + " · last day " + lwd);
+      after(); store.save(); return { ok: true };
+    },
+
+    /* ===== hiring ===== */
     saveJob: function (j) {
       j.skills = (j.skills || []).map(function (s) { return s.trim(); }).filter(Boolean);
       j.minExp = j.minExp === "" ? "" : Number(j.minExp);
@@ -74,136 +245,291 @@
       if (errs.length) return { ok: false, errors: errs };
       if (j.id) {
         var cur = job(j.id); Object.assign(cur, j);
-        // re-score candidates of this job so match % stays correct
         data.candidates.forEach(function (c) { if (c.jobId === j.id) { var r = E.score(c, cur); c.match = { score: r.score, reason: r.reason }; } });
         log("Edited job", cur.title + " · " + cur.location);
-      } else {
-        j.id = uid("j"); j.status = "open"; j.createdAt = nowIso(); data.jobs.push(j);
-        log("Created job", j.title + " · " + j.location);
-      }
-      store.save();
+      } else { j.id = uid("j"); j.status = "open"; j.createdAt = nowIso(); data.jobs.push(j); log("Created job", j.title + " · " + j.location); }
+      after(); store.save();
       return { ok: true, job: j };
     },
-
-    /* ----- candidates ----- */
+    jobFromRole: function (roleId) {
+      var role = find("roles", roleId); if (!role) return null;
+      var mgr = HR.org.suggestManager(roleId, null, data);
+      var hr = data.employees.filter(function (e) { return e.availability && /hr/i.test(roleTitle(e.roleId)); })[0];
+      var br = mgr ? find("branches", mgr.branchId) : data.branches[0];
+      var panel = [mgr, hr].filter(Boolean).map(function (x) { return x.id; });
+      return { title: role.title, roleId: roleId, branchId: br ? br.id : "", location: br ? br.city : "", skills: E.suggestSkillsForRole(role.title),
+        minExp: role.grade && /M|E/.test(role.grade) ? 5 : 2, panel: panel };
+    },
     saveCandidate: function (c, auto) {
-      c.phone = E.normPhone(c.phone);
-      c.exp = c.exp === "" || c.exp == null ? 0 : Number(c.exp);
+      c.phone = E.normPhone(c.phone); c.exp = c.exp === "" || c.exp == null ? 0 : Number(c.exp);
       var errs = E.validateCandidate(c, data.candidates);
       if (errs.length) return { ok: false, errors: errs };
-      if (c.id) {
-        var cur = cand(c.id); Object.assign(cur, c);
-        var r = E.score(cur, job(cur.jobId)); cur.match = { score: r.score, reason: r.reason };
-        log("Edited candidate", cur.name);
-        store.save();
-        return { ok: true, candidate: cur };
-      }
-      c.id = uid("c"); c.stage = "Applied"; c.createdAt = nowIso();
-      data.candidates.push(c);
+      if (c.id) { var cur = cand(c.id); Object.assign(cur, c); var r = E.score(cur, job(cur.jobId)); cur.match = { score: r.score, reason: r.reason }; log("Edited candidate", cur.name); store.save(); return { ok: true, candidate: cur }; }
+      c.id = uid("c"); c.stage = "Applied"; c.createdAt = nowIso(); data.candidates.push(c);
       var autoList = Object.keys(auto || {}).filter(function (k) { return auto[k]; });
       log("Added candidate", c.name + " for " + job(c.jobId).title + (autoList.length ? " · auto-filled: " + autoList.join(", ") : ""));
-      suggestDecision(c);
-      store.save();
-      return { ok: true, candidate: c, suggestion: data.suggestions[0] };
+      var s = suggestDecision(c); store.save();
+      return { ok: true, candidate: c, suggestion: s };
     },
-
     moveStage: function (id, stage, note) {
       var c = cand(id); if (!c || c.stage === stage) return { ok: true };
       var from = c.stage;
       if (stage === "Interview" && !service.nextInterview(id)) return { ok: false, needSchedule: true };
       c.stage = stage;
-      closeSuggestions(id, "dismissed");
-      if (stage === "Rejected" || stage === "Applied") {
-        data.interviews.forEach(function (iv) { if (iv.candidateId === id && iv.status === "scheduled" && new Date(iv.start) > new Date()) iv.status = "cancelled"; });
-      }
+      closeSuggestions(function (s) { return s.candidateId === id; }, "dismissed");
+      if (stage === "Rejected" || stage === "Applied") data.interviews.forEach(function (iv) { if (iv.candidateId === id && iv.status === "scheduled" && new Date(iv.start) > new Date()) iv.status = "cancelled"; });
       log("Moved stage", c.name + ": " + from + " → " + stage + (note ? " · " + note : ""));
       if (stage === "Shortlisted") suggestSchedule(c);
-      store.save();
-      return { ok: true };
+      if (stage === "Offer") suggestOffer(c);
+      if (stage === "Hired") suggestOnboard(c);
+      store.save(); return { ok: true };
     },
-
     nextInterview: function (candidateId) {
-      return data.interviews.filter(function (iv) { return iv.candidateId === candidateId && iv.status === "scheduled"; })
-        .sort(function (a, b) { return new Date(a.start) - new Date(b.start); })[0] || null;
+      return data.interviews.filter(function (iv) { return iv.candidateId === candidateId && iv.status === "scheduled"; }).sort(function (a, b) { return new Date(a.start) - new Date(b.start); })[0] || null;
     },
-
-    /* ----- interviews ----- */
     schedule: function (candidateId, start, panel, opts) {
       opts = opts || {};
-      var c = cand(candidateId);
-      var existing = opts.rescheduleId ? E.findById(data.interviews, opts.rescheduleId) : null;
+      var c = cand(candidateId), existing = opts.rescheduleId ? find("interviews", opts.rescheduleId) : null;
       var iv = { id: existing ? existing.id : uid("i"), candidateId: candidateId, jobId: c.jobId, panel: panel, start: start, status: "scheduled" };
       var errs = E.validateInterview(iv, data);
       if (errs.length) return { ok: false, errors: errs };
-      if (existing) {
-        var old = existing.start; existing.start = start; existing.panel = panel;
-        log("Rescheduled interview", c.name + ": " + fmt(old) + " → " + fmt(start));
-      } else {
-        iv.createdAt = nowIso(); data.interviews.push(iv);
-        log(opts.via || "Scheduled interview", c.name + " · " + fmt(start) + " · panel: " + panelNames(panel));
-      }
+      if (existing) { var old = existing.start; existing.start = start; existing.panel = panel; log("Rescheduled interview", c.name + ": " + fmt(old) + " → " + fmt(start)); }
+      else { iv.createdAt = nowIso(); data.interviews.push(iv); log(opts.via || "Scheduled interview", c.name + " · " + fmt(start) + " · panel: " + names(panel)); }
       if (c.stage !== "Interview") c.stage = "Interview";
-      closeSuggestions(candidateId, opts.changed ? "changed" : "approved", null);
-      store.save();
-      return { ok: true, interview: existing || iv };
+      closeSuggestions(function (s) { return s.candidateId === candidateId; }, opts.changed ? "changed" : "approved");
+      store.save(); return { ok: true, interview: existing || iv };
     },
-
     cancelInterview: function (id) {
-      var iv = E.findById(data.interviews, id); if (!iv) return;
-      iv.status = "cancelled";
-      var c = cand(iv.candidateId);
+      var iv = find("interviews", id); if (!iv) return;
+      iv.status = "cancelled"; var c = cand(iv.candidateId);
       log("Cancelled interview", c.name + " · " + fmt(iv.start));
       if (c.stage === "Interview" && !service.nextInterview(c.id)) { c.stage = "Shortlisted"; suggestSchedule(c); }
       store.save();
     },
+    offerLetter: function (c) { return HR.docs.render(data.templates.offer.body, HR.docs.varsForCandidate(c, data)); },
+    issueOffer: function (candidateId, offer, text) {
+      var c = cand(candidateId), errs = [];
+      if (!(Number(offer.ctc) > 0)) errs.push("Enter the offered CTC.");
+      if (!offer.doj) errs.push("Pick the joining date.");
+      else if (offer.doj < HR.att.dkey(new Date())) errs.push("Joining date is in the past.");
+      if (errs.length) return { ok: false, errors: errs };
+      c.offer = { ctc: Number(offer.ctc), doj: offer.doj };
+      var letter = { id: uid("lt"), type: "offer", candidateId: c.id, title: "Offer letter — " + c.name, text: text || service.offerLetter(c).text, status: "issued", createdAt: nowIso(), by: user().name };
+      data.letters.unshift(letter); c.offer.letterId = letter.id;
+      closeSuggestions(function (s) { return s.type === "offer" && s.candidateId === c.id; }, offer.changed ? "changed" : "approved");
+      log("Issued offer letter", c.name + " · " + HR.docs.lakh(c.offer.ctc) + " · joining " + c.offer.doj);
+      store.save(); return { ok: true, letter: letter };
+    },
+    acceptOffer: function (candidateId) {
+      var c = cand(candidateId); if (!c.offer || !c.offer.letterId) return { ok: false, errors: ["Issue the offer letter first."] };
+      c.stage = "Hired"; log("Offer accepted", c.name); suggestOnboard(c); store.save(); return { ok: true };
+    },
+    onboard: function (candidateId, payload) {
+      var c = cand(candidateId), j = job(c.jobId);
+      var r = service.saveEmployee({ name: c.name, email: c.email, phone: c.phone, roleId: payload.roleId || j.roleId, branchId: payload.branchId, managerId: payload.managerId,
+        doj: (c.offer && c.offer.doj) || HR.att.dkey(new Date()), ctc: (c.offer && c.offer.ctc) || 0, code: payload.code, status: "active", fromCandidate: c.id, bank: { acc: "", ifsc: "" } });
+      if (!r.ok) return r;
+      var e = r.employee;
+      var ap = HR.docs.render(data.templates.appointment.body, HR.docs.varsForEmployee(e, data));
+      data.letters.unshift({ id: uid("lt"), type: "appointment", empId: e.id, title: "Appointment letter — " + e.name, text: ap.text, status: "issued", createdAt: nowIso(), by: user().name });
+      c.employeeId = e.id;
+      closeSuggestions(function (s) { return s.type === "onboard" && s.candidateId === c.id; }, "approved");
+      log("Onboarded", c.name + " → " + e.code + " · appointment letter issued");
+      store.save(); return { ok: true, employee: e };
+    },
 
-    /* ----- suggestions ----- */
+    /* ===== attendance & leave ===== */
+    importPunches: function (list, source) {
+      var fresh = HR.att.newPunches(list, data);
+      fresh.forEach(function (p) { p.src = source || "import"; data.punches.push(p); });
+      data.devices.forEach(function (d) { if (!source || source === d.sn) d.lastSync = nowIso(); });
+      log("Imported punches", fresh.length + " new punch(es) from " + (source || "file"));
+      detectMissingPunches(); store.save(); return { ok: true, added: fresh.length, skipped: list.length - fresh.length };
+    },
+    syncDevice: function (deviceId) {
+      // Demo of a live machine sync: pulls today's missing entries for that branch
+      var dv = find("devices", deviceId), now = new Date(), k = HR.att.dkey(now), list = [];
+      if (HR.att.isOff(k, data.company, data.holidays)) { dv.lastSync = nowIso(); store.save(); return { ok: true, added: 0 }; }
+      data.employees.forEach(function (e) {
+        if (e.branchId !== dv.branchId || e.status !== "active") return;
+        var has = data.punches.some(function (p) { return p.empId === e.id && HR.att.dkey(p.at) === k; });
+        if (!has && now.getHours() >= 10) { var t = new Date(now); t.setHours(9, 20 + (e.code.charCodeAt(e.code.length - 1) % 25), 0, 0); list.push({ empId: e.id, at: t.toISOString() }); }
+      });
+      var r = service.importPunches(list, dv.sn); return r;
+    },
+    webPunch: function (empId) {
+      var e = emp(empId), now = new Date();
+      var today = data.punches.filter(function (p) { return p.empId === empId && HR.att.dkey(p.at) === HR.att.dkey(now); });
+      if (today.length && now - new Date(today[today.length - 1].at) < 60000) return { ok: false, errors: ["You just punched. Try again in a minute."] };
+      data.punches.push({ empId: empId, at: now.toISOString(), src: "mobile" });
+      var kind = today.length % 2 === 0 ? "in" : "out";
+      log("Punch " + kind + " (app)", e.name + " · " + HR.att.hm(now)); store.save(); return { ok: true, kind: kind };
+    },
+    regularize: function (empId, date, outTime) {
+      var e = emp(empId), t = HR.att.parseKey(date), p = String(outTime || "18:30").split(":");
+      t.setHours(+p[0], +p[1], 0, 0);
+      data.punches.push({ empId: empId, at: t.toISOString(), src: "regularised" });
+      closeSuggestions(function (s) { return s.type === "regularize" && s.empId === empId && s.date === date; }, outTime && outTime !== "18:30" ? "changed" : "approved");
+      log("Regularised attendance", e.name + " · " + date + " · out " + (outTime || "18:30")); store.save(); return { ok: true };
+    },
+    applyLeave: function (l) {
+      l.days = HR.att.leaveDays(l.from, l.to, data.company, data.holidays, l.half);
+      var errs = HR.att.validateLeave(l, data);
+      if (errs.length) return { ok: false, errors: errs };
+      l.id = uid("lv"); l.status = "pending"; l.createdAt = nowIso(); data.leaves.push(l);
+      var e = emp(l.empId), bal = l.type === "LWP" ? "" : " · balance " + ((e.leave || {})[l.type] || 0) + " " + l.type;
+      var clash = data.leaves.filter(function (o) { var oe = emp(o.empId); return o.id !== l.id && o.status === "approved" && oe && oe.managerId === e.managerId && o.from <= l.to && o.to >= l.from; });
+      suggest({ type: "leave", module: "attendance", leaveId: l.id, empId: l.empId, title: "Approve " + e.name + "'s " + HR.att.LEAVE_TYPES[l.type].toLowerCase(),
+        reason: l.days + " day(s) · " + HR.docs.fmtDay(l.from) + (l.to !== l.from ? " to " + HR.docs.fmtDay(l.to) : "") + bal + (clash.length ? " · ⚠ " + clash.length + " teammate(s) also off" : " · no clash with team leave") });
+      log("Leave applied", e.name + " · " + l.type + " · " + l.days + " day(s)"); store.save(); return { ok: true, leave: l };
+    },
+    decideLeave: function (id, approve, note) {
+      var l = find("leaves", id), e = emp(l.empId);
+      if (approve && l.type !== "LWP") {
+        var errs = HR.att.validateLeave(Object.assign({}, l, { status: "x" }), Object.assign({}, data, { leaves: data.leaves.filter(function (o) { return o.id !== id; }) }));
+        if (errs.length) return { ok: false, errors: errs };
+        e.leave[l.type] = (e.leave[l.type] || 0) - l.days;
+      }
+      l.status = approve ? "approved" : "rejected"; l.decidedBy = user().name; l.note = note || "";
+      closeSuggestions(function (s) { return s.type === "leave" && s.leaveId === id; }, approve ? "approved" : "changed");
+      log(approve ? "Approved leave" : "Rejected leave", e.name + " · " + l.type + " · " + l.days + " day(s)" + (note ? " · " + note : "")); store.save(); return { ok: true };
+    },
+    saveHoliday: function (h) {
+      if (!h.date || !String(h.name || "").trim()) return { ok: false, errors: ["Date and name are required."] };
+      if (data.holidays.some(function (o) { return o.date === h.date; })) return { ok: false, errors: ["There is already a holiday on that date."] };
+      data.holidays.push(h); data.holidays.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+      log("Added holiday", h.name + " · " + h.date); store.save(); return { ok: true };
+    },
+    saveShift: function (s) {
+      if (!s.start || !s.end) return { ok: false, errors: ["Start and end time are required."] };
+      Object.assign(data.shifts[0], s); log("Edited shift", s.start + "–" + s.end + " · grace " + s.graceMin + " min"); store.save(); return { ok: true };
+    },
+    saveDevice: function (d) {
+      var errs = [];
+      if (!String(d.name || "").trim()) errs.push("Name is required.");
+      if (!String(d.sn || "").trim()) errs.push("Serial number is required.");
+      data.devices.forEach(function (o) { if (o.id !== d.id && o.sn === d.sn) errs.push("Serial " + d.sn + " is already registered."); });
+      if (errs.length) return { ok: false, errors: errs };
+      if (d.id) Object.assign(find("devices", d.id), d); else { d.id = uid("dv"); d.lastSync = null; data.devices.push(d); }
+      log("Saved attendance machine", d.name + " · " + d.sn); store.save(); return { ok: true };
+    },
+
+    /* ===== payroll ===== */
+    computeRun: function (y, m) { return HR.pay.computeRun(y, m, data); },
+    approveRun: function (run) {
+      var b = HR.pay.blocking(run);
+      if (b.length) return { ok: false, errors: b.map(function (l) { return l.name + ": " + l.errors.join(", ") + " — fix it or hold this salary."; }) };
+      run.lines.forEach(function (l) { l.net = l.gross + (Number(l.adj) || 0) - l.deductions; l.cost = l.gross + (Number(l.adj) || 0) + l.erPF + l.erESI; });
+      data.payruns = data.payruns.filter(function (p) { return p.month !== run.month; });
+      data.payruns.push({ id: uid("pr"), month: run.month, status: "approved", lines: run.lines, totals: HR.pay.totals(run.lines), approvedBy: user().name, approvedAt: nowIso() });
+      closeSuggestions(function (s) { return s.type === "payroll" && s.month === run.month; }, "approved");
+      var t = HR.pay.totals(run.lines), held = run.lines.filter(function (l) { return l.hold; }).length;
+      log("Approved payroll", run.month + " · " + t.count + " paid · net " + HR.docs.inr(t.net) + (held ? " · " + held + " on hold" : ""));
+      store.save(); return { ok: true, totals: t };
+    },
+
+    /* ===== performance ===== */
+    saveActuals: function (empId, period, actuals) {
+      var r = data.reviews.filter(function (x) { return x.empId === empId && x.period === period; })[0];
+      if (!r) { r = { id: uid("rv"), empId: empId, period: period, actuals: {}, status: "draft" }; data.reviews.push(r); }
+      if (r.status === "final") return { ok: false, errors: ["This review is final."] };
+      Object.assign(r.actuals, actuals); log("Updated KPIs", emp(empId).name + " · " + period); store.save(); return { ok: true };
+    },
+    finalizeReview: function (empId, period, override, note) {
+      var r = data.reviews.filter(function (x) { return x.empId === empId && x.period === period; })[0];
+      var e = emp(empId), role = find("roles", e.roleId), sc = HR.docs.scorecard(role, r ? r.actuals : {});
+      if (sc.overall == null) return { ok: false, errors: ["Enter at least one KPI actual first."] };
+      if (override && override !== sc.rating.stars && !String(note || "").trim()) return { ok: false, errors: ["Add a reason when you change the system rating."] };
+      r.status = "final"; r.score = sc.overall; r.stars = override || sc.rating.stars; r.note = note || "";
+      log("Finalised review", e.name + " · " + period + " · score " + sc.overall + (override && override !== sc.rating.stars ? " · rating changed " + sc.rating.stars + "★ → " + override + "★" : " · " + r.stars + "★"));
+      store.save(); return { ok: true };
+    },
+
+    /* ===== documents ===== */
+    saveTemplate: function (type, body) { data.templates[type].body = body; log("Edited letter template", data.templates[type].name); store.save(); return { ok: true }; },
+    issueLetter: function (l) {
+      if (!l.text || !l.type) return { ok: false, errors: ["Nothing to issue."] };
+      var r = HR.docs.render(l.text, {});
+      if (/\[\w+\]/.test(l.text)) return { ok: false, errors: ["Fill the highlighted [fields] before issuing."] };
+      l.id = uid("lt"); l.status = "issued"; l.createdAt = nowIso(); l.by = user().name; data.letters.unshift(l);
+      log("Issued letter", l.title); store.save(); return { ok: true, letter: l, r: r };
+    },
+    savePolicy: function (p) {
+      if (!String(p.title || "").trim() || !String(p.body || "").trim()) return { ok: false, errors: ["Title and text are required."] };
+      if (p.id) {
+        var cur = find("policies", p.id), changed = cur.body !== p.body;
+        cur.title = p.title; cur.body = p.body; cur.updatedAt = nowIso();
+        if (changed) { cur.version++; cur.acks = []; }
+        log("Edited policy", cur.title + (changed ? " · v" + cur.version + " · acknowledgements reset" : ""));
+      } else { p.id = uid("pol"); p.version = 1; p.acks = []; p.updatedAt = nowIso(); data.policies.push(p); log("Added policy", p.title); }
+      store.save(); return { ok: true };
+    },
+    ackPolicy: function (policyId, empId) {
+      var p = find("policies", policyId); if (p.acks.indexOf(empId) === -1) p.acks.push(empId);
+      log("Acknowledged policy", emp(empId).name + " · " + p.title + " v" + p.version); store.save(); return { ok: true };
+    },
+    remindPolicy: function (policyId) {
+      var p = find("policies", policyId), n = data.employees.filter(function (e) { return e.status === "active" && p.acks.indexOf(e.id) === -1; }).length;
+      log("Sent policy reminder", p.title + " · " + n + " pending"); store.save(); return { ok: true, count: n };
+    },
+
+    /* ===== suggestions ===== */
     pending: function () { return data.suggestions.filter(function (s) { return s.status === "pending"; }); },
-
     approve: function (sid) {
-      var s = E.findById(data.suggestions, sid); if (!s || s.status !== "pending") return { ok: false };
-      var c = cand(s.candidateId);
-      if (s.type === "schedule") {
-        if (!s.start) return { ok: false, errors: ["No slot suggested. Pick a time."] };
-        var r = service.schedule(c.id, s.start, s.panel, { via: "Approved suggestion: interview" });
-        if (!r.ok) return r;
-        return { ok: true, msg: "Interview booked for " + c.name };
+      var s = find("suggestions", sid); if (!s || s.status !== "pending") return { ok: false };
+      var c = s.candidateId && cand(s.candidateId), r;
+      switch (s.type) {
+        case "schedule":
+          if (!s.start) return { ok: false, errors: ["No slot suggested. Pick a time."] };
+          r = service.schedule(c.id, s.start, s.panel, { via: "Approved suggestion: interview" });
+          return r.ok ? { ok: true, msg: "Interview booked for " + c.name } : r;
+        case "shortlist": case "reject":
+          resolve(s, "approved");
+          c.stage = s.type === "shortlist" ? "Shortlisted" : "Rejected";
+          log("Approved suggestion: " + s.type, c.name + " · " + s.score + "% match");
+          if (c.stage === "Shortlisted") suggestSchedule(c); else closeSuggestions(function (x) { return x.candidateId === c.id; }, "dismissed");
+          store.save();
+          return { ok: true, msg: c.name + (c.stage === "Shortlisted" ? " shortlisted · interview slot suggested" : " rejected") };
+        case "offer":
+          r = service.issueOffer(c.id, c.offer); return r.ok ? { ok: true, msg: "Offer letter issued to " + c.name } : r;
+        case "onboard":
+          r = service.onboard(c.id, s.payload); return r.ok ? { ok: true, msg: c.name + " is now employee " + r.employee.code } : r;
+        case "requisition":
+          var j = service.jobFromRole(s.roleId);
+          r = service.saveJob(j);
+          if (!r.ok) return r;
+          resolve(s, "approved"); log("Approved suggestion: requisition", roleTitle(s.roleId) + " · job opened"); store.save();
+          return { ok: true, msg: "Job opened: " + j.title };
+        case "regularize":
+          r = service.regularize(s.empId, s.date); return { ok: true, msg: "Marked present" };
+        case "leave":
+          r = service.decideLeave(s.leaveId, true); return r.ok ? { ok: true, msg: "Leave approved" } : r;
+        case "payroll":
+          var run = service.computeRun(s.year, s.mon);
+          r = service.approveRun(run); return r.ok ? { ok: true, msg: "Payroll approved · net " + HR.docs.inr(r.totals.net) } : Object.assign(r, { goto: "payroll" });
       }
-      var stage = s.type === "shortlist" ? "Shortlisted" : "Rejected";
-      s.status = "approved"; s.resolvedAt = nowIso(); s.resolvedBy = user().name;
-      c.stage = stage;
-      log("Approved suggestion: " + s.type, c.name + " · " + s.score + "% match");
-      if (stage === "Shortlisted") suggestSchedule(c);
-      if (stage === "Rejected") closeSuggestions(c.id, "dismissed");
-      store.save();
-      return { ok: true, msg: c.name + (stage === "Shortlisted" ? " shortlisted · interview slot suggested" : " rejected") };
+      return { ok: false };
     },
-
-    // Change a shortlist/reject suggestion to a different decision
+    dismiss: function (sid, note) {
+      var s = find("suggestions", sid); resolve(s, "changed");
+      log("Dismissed suggestion", s.type + (note ? " · " + note : "")); store.save();
+    },
     changeDecision: function (sid, stage, note) {
-      var s = E.findById(data.suggestions, sid); if (!s) return { ok: false };
-      var c = cand(s.candidateId);
-      s.status = "changed"; s.resolvedAt = nowIso(); s.resolvedBy = user().name; s.changedTo = stage;
+      var s = find("suggestions", sid), c = cand(s.candidateId);
+      resolve(s, "changed"); s.changedTo = stage;
       log("Changed suggestion", c.name + ": suggested " + s.type + " → " + stage + (note ? " · " + note : ""));
-      if (stage !== c.stage) {
-        c.stage = stage;
-        if (stage === "Shortlisted") suggestSchedule(c);
-      }
-      store.save();
-      return { ok: true };
+      if (stage !== c.stage) { c.stage = stage; if (stage === "Shortlisted") suggestSchedule(c); }
+      store.save(); return { ok: true };
     },
-
     approveAll: function () {
       var done = 0, failed = 0;
-      // decisions first, then schedules (approving a shortlist adds a schedule suggestion we leave for review)
       service.pending().slice().forEach(function (s) { var r = service.approve(s.id); r.ok ? done++ : failed++; });
       return { done: done, failed: failed };
     }
   };
 
-  function panelNames(ids) { return ids.map(function (id) { var p = E.findById(data.panel, id); return p ? p.name : id; }).join(", "); }
-
   HR.store = store;
   HR.service = service;
-  HR._internal = { suggestDecision: suggestDecision, suggestSchedule: suggestSchedule, setData: function (d) { data = d; }, uid: uid, panelNames: panelNames };
+  HR._internal = { suggest: suggest, suggestDecision: suggestDecision, suggestSchedule: suggestSchedule, suggestOffer: suggestOffer, suggestOnboard: suggestOnboard,
+    refreshManpower: refreshManpower, refreshPayroll: refreshPayroll, setData: function (d) { data = d; }, uid: uid, names: names };
 })(window.HR = window.HR || {});

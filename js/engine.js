@@ -156,7 +156,9 @@
   }
 
   function memberAvailable(member, d) {
-    var hours = (member.availability || {})[d.getDay()] || [];
+    // No calendar set: assume weekdays 10 am – 5 pm
+    var av = member.availability || { 1: [10, 11, 12, 14, 15, 16], 2: [10, 11, 12, 14, 15, 16], 3: [10, 11, 12, 14, 15, 16], 4: [10, 11, 12, 14, 15, 16], 5: [10, 11, 12, 14, 15, 16] };
+    var hours = av[d.getDay()] || [];
     return d.getMinutes() === 0 && hours.indexOf(d.getHours()) > -1;
   }
 
@@ -174,13 +176,13 @@
       if (o.candidateId === iv.candidateId) errs.push("Candidate already has an interview at that time.");
       (iv.panel || []).forEach(function (pid) {
         if ((o.panel || []).indexOf(pid) > -1) {
-          var p = findById(data.panel, pid);
+          var p = findById(data.employees,pid);
           errs.push((p ? p.name : "A panel member") + " is already booked at that time.");
         }
       });
     });
     (iv.panel || []).forEach(function (pid) {
-      var p = findById(data.panel, pid);
+      var p = findById(data.employees,pid);
       if (p && !memberAvailable(p, d)) errs.push(p.name + " is not available at that time.");
     });
     return uniq(errs);
@@ -194,7 +196,7 @@
     var start = new Date(now.getTime() + 2 * 3600000); // at least 2 hours' notice
     start.setMinutes(0, 0, 0);
     start.setHours(start.getHours() + 1);
-    var members = (panelIds || []).map(function (id) { return findById(data.panel, id); }).filter(Boolean);
+    var members = (panelIds || []).map(function (id) { return findById(data.employees,id); }).filter(Boolean);
     if (!members.length) return out;
     var end = new Date(now.getTime() + days * 86400000);
     for (var d = new Date(start); d < end && out.length < limit; d = new Date(d.getTime() + 3600000)) {
@@ -206,7 +208,7 @@
   }
 
   function slotReason(slots, panelIds, data) {
-    var names = panelIds.map(function (id) { var p = findById(data.panel, id); return p ? p.name.split(" ")[0] : ""; }).filter(Boolean);
+    var names = panelIds.map(function (id) { var p = findById(data.employees,id); return p ? p.name.split(" ")[0] : ""; }).filter(Boolean);
     return "Earliest time " + (names.length > 1 ? "all of " + names.join(", ") : names[0]) + " and the candidate are free" +
       (slots.length > 1 ? " · " + (slots.length - 1) + " more options" : "");
   }

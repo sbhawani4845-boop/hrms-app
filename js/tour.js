@@ -6,34 +6,31 @@
   "use strict";
   var ui = HR.ui;
   function $(s) { return document.querySelector(s); }
-  function pendingFor(name, type) {
-    var d = HR.store.get();
-    var c = d.candidates.filter(function (x) { return x.name === name; })[0];
-    return c && d.suggestions.filter(function (s) { return s.candidateId === c.id && s.type === type && s.status === "pending"; })[0];
-  }
+  function pend(type) { return HR.store.get().suggestions.filter(function (s) { return s.type === type && s.status === "pending"; })[0]; }
   function card(s) { return s ? document.querySelector('[data-sid="' + s.id + '"]') : null; }
-  function tab(t) { ui.closeModal(); ui.go(t); }
+  function tab(t, sub) { ui.closeModal(); ui.go(t, sub); }
+  function inView(sel) { return function () { return document.querySelector("#view " + sel); }; }
 
   var steps = [
-    { title: "Welcome to Business Solution HRMS", text: "Hiring where the system does about 80% of the work: it reads CVs, scores candidates and finds interview slots. You just approve or change. Takes about a minute.", before: function () { tab("inbox"); } },
-    { el: "#kpis", title: "Your hiring at a glance", text: "Open jobs, active candidates, what is waiting for you, and interviews this week. Click any number to jump there.", before: function () { tab("inbox"); } },
-    { el: ".sg-list", title: "One inbox for every suggestion", text: "Shortlist, reject and interview-slot suggestions all land here, newest first.", before: function () { tab("inbox"); } },
-    { el: function () { return card(pendingFor("Ananya Gupta", "shortlist")); }, title: "Match % with a reason", text: "Ananya scores high against Frontend Developer: skills, experience and location are checked. The system suggests Shortlist.", before: function () { tab("inbox"); } },
-    { el: function () { var c = card(pendingFor("Ananya Gupta", "shortlist")); return c && c.querySelector("[data-approve]"); }, title: "Approve with one click", text: "Press Next and we will click Approve for you. Change would let you pick a different decision instead.",
-      before: function () { tab("inbox"); },
-      onNext: function () { var s = pendingFor("Ananya Gupta", "shortlist"); if (s) HR.service.approve(s.id); } },
-    { el: function () { return card(pendingFor("Ananya Gupta", "schedule")) || document.querySelector(".b-schedule"); }, title: "Interview slot, already found", text: "Shortlisting Ananya created this: the earliest time her panel (Asha and Vikram) and she are all free. Approve books it; Change shows other free slots.", before: function () { tab("inbox"); } },
-    { el: ".modal-box", title: "Paste a CV, get a filled form", text: "The system pulled out name, email, phone, skills, experience and city, and picked the best-fit job. Green fields were auto-filled. You check and approve.",
-      before: function () { tab("inbox"); ui.candidateForm(); var f = ui._candForm; $("#cvText").value = HR.seed.SAMPLE_CVS[0].text; f.extract(HR.seed.SAMPLE_CVS[0].text); } },
-    { el: function () { return document.querySelector("#candErrors .errors") || document.querySelector(".modal-box"); }, title: "Mistakes are blocked before saving", text: "This CV uses an email that already belongs to Ananya, so saving is refused. The same check catches duplicate phones and missing fields.",
-      before: function () { tab("inbox"); ui.candidateForm(); var f = ui._candForm; var t = HR.seed.SAMPLE_CVS[2].text; $("#cvText").value = t; f.extract(t); f.form.requestSubmit(); } },
-    { el: ".board", title: "Pipeline board", text: "Applied → Shortlisted → Interview → Offer → Hired / Rejected. Drag cards between stages; moving to Interview opens the scheduler.", before: function () { tab("pipeline"); } },
-    { el: "#skillSuggest", title: "Jobs suggest their own skills", text: "Type a role like \"Backend Developer\" and the system proposes the skills. One click adds them.",
-      before: function () { tab("jobs"); ui.jobForm(); var t = document.querySelector("#jobForm [name=title]"); t.value = "Backend Developer"; t.dispatchEvent(new Event("input", { bubbles: true })); } },
-    { el: ".table-wrap", title: "No double-booking", text: "Every booking is checked: no candidate or panel member twice at the same time, no time in the past, only inside panel availability.", before: function () { tab("interviews"); } },
-    { el: ".table-wrap", title: "Audit log", text: "Every approval and change is recorded with who did it. Your one-click approval of Ananya is at the top.", before: function () { tab("audit"); } },
-    { title: "Now try it yourself", text: "The test version has the same sample data, saved in your browser. Add candidates, approve suggestions, book interviews. No login.", next: "Try it yourself →",
-      before: function () { tab("inbox"); }, onNext: function () { location.href = "?mode=try"; } }
+    { title: "Welcome to Business Solution HRMS", text: "Set up a company, then run people, attendance, payroll, hiring, performance and letters — while the system does about 80% of the work. You approve or change. About two minutes.", before: function () { tab("home"); } },
+    { el: "#kpis", title: "Your company at a glance", text: "Headcount, who is in today, open positions and what is waiting for you. Click any number to jump there.", before: function () { tab("home"); } },
+    { el: ".sg-list", title: "One inbox for every decision", text: "Missing punches, leave, interview slots, offers, hiring needs and the monthly payroll all arrive here as ready-made suggestions.", before: function () { tab("home"); } },
+    { el: function () { return card(pend("leave")); }, title: "Approve with one click", text: "Balance and team overlap are already checked. Press Next and we click Approve for you — the leave is deducted and logged.",
+      before: function () { tab("home"); }, onNext: function () { var s = pend("leave"); if (s) HR.service.approve(s.id); } },
+    { el: inView(".org-tree"), title: "Company → function → department → section → role", text: "Picked from an industry template in setup, then edit anything. Each role shows people in post against its approved bandwidth.", before: function () { tab("org", "structure"); } },
+    { el: ".modal-box", title: "Bandwidth, KRAs and KPIs per role", text: "Approved positions, maximum direct reports, salary band, and weighted KRAs with measurable KPIs. Ready KRA sets load in one click.",
+      before: function () { tab("org", "roles"); var r = HR.store.get().roles[0]; HR.orgUI.roleForm(r.id); } },
+    { el: inView(".orgchart"), title: "Org chart, built automatically", text: "Drawn from who reports to whom. Managers with more reports than their role allows are flagged.", before: function () { tab("org", "chart"); } },
+    { el: inView(".table-wrap"), title: "People with auto employee codes", text: "Codes follow your pattern (SUN-0001…). Adding a person suggests the manager, salary inside the band, and checks PAN, IFSC and duplicates.", before: function () { tab("people"); } },
+    { el: inView(".dept-bars") , title: "Manpower plan", text: "Approved vs filled for every role. A gap becomes a suggested job opening in one click.", before: function () { tab("manpower"); } },
+    { el: inView(".reg"), title: "Attendance from your machines", text: "Punches from ZKTeco / eSSL machines (file import or sync) and the mobile app turn into present, late, half day and absent — and into loss-of-pay days for payroll.", before: function () { tab("attendance", "register"); } },
+    { el: inView(".pay"), title: "Payroll prepared for you", text: "Salary split from CTC, attendance applied, PF, ESI, professional tax and TDS calculated. Missing bank details are blocked; big changes are flagged.", before: function () { tab("payroll", "run"); } },
+    { el: ".board", title: "Hiring end to end", text: "Paste a CV and it is scored; shortlisting finds an interview slot; Offer drafts the offer letter; Hired creates the employee and the appointment letter.", before: function () { tab("hiring", "pipeline"); } },
+    { el: inView(".rows"), title: "KPI scorecards", text: "Enter actuals; scores are weighted by KRA and a rating is suggested. Change it with a reason and it is logged.", before: function () { tab("performance"); } },
+    { el: inView(".cards3"), title: "Policies with acknowledgements", text: "Track who has read each policy and remind the rest. Editing a policy asks everyone again.", before: function () { tab("docs", "policies"); } },
+    { el: inView(".me"), title: "Every employee gets a self-service screen", text: "Punch in on the phone, see attendance, apply leave, download payslips and read policies. Install it like an app from the browser.", before: function () { tab("me"); } },
+    { title: "Now try it yourself", text: "The test version has the same sample company, saved in your browser — or press “Set up my company” to start from zero in four short steps. No login.", next: "Try it yourself →",
+      before: function () { tab("home"); }, onNext: function () { location.href = "?mode=try"; } }
   ];
 
   var i = 0, tour = $("#tour"), spot = $("#tourSpot"), tip = $("#tourTip");
@@ -89,7 +86,7 @@
   }
 
   function start() { tour.hidden = false; show(0); }
-  function end() { tour.hidden = true; ui.closeModal(); ui.go("inbox"); ui.toast("Tour closed. Explore freely, or click Restart tour."); }
+  function end() { tour.hidden = true; ui.closeModal(); ui.go("home"); ui.toast("Tour closed. Explore freely, or click Restart tour."); }
 
   $("#tourNext").addEventListener("click", function () {
     var st = steps[i];
@@ -108,6 +105,5 @@
     if (e.key === "ArrowLeft" && i > 0) show(i - 1);
   });
 
-  HR.tour = { start: start, steps: steps };
-  if (ui.MODE === "demo") setTimeout(start, 300);
+  HR.tour = { start: start, steps: steps, autostart: function () { if (ui.MODE === "demo") setTimeout(start, 300); } };
 })(window.HR = window.HR || {});
