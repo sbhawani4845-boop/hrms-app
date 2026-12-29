@@ -9,7 +9,9 @@
   var params = new URLSearchParams(location.search);
   var cfg = HR.config || {}, pm = params.get("mode");
   // demo / try run in the browser with sample data; live signs in to the real database
-  var MODE = pm === "demo" ? "demo" : pm === "try" ? "try" : (pm === "app" || (cfg.supabaseUrl && cfg.supabaseAnonKey)) ? "live" : "try";
+  var hasDb = !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
+  // demo = guided tour, try = sample company, local = your company saved on this computer, live = database + login
+  var MODE = pm === "demo" ? "demo" : pm === "try" ? "try" : hasDb && (pm === "app" || !pm) ? "live" : "local";
   HR.views = {}; HR.sgTypes = {};
   var state = { route: "home", sub: {} };
 
@@ -125,22 +127,32 @@
     var d = D();
     $("#companyName").textContent = d.company ? d.company.name : "New company";
     $("#userSelect").innerHTML = d.users.map(function (u) { return '<option value="' + u.id + '"' + (u.id === d.currentUser ? " selected" : "") + ">" + esc(u.name) + " · " + esc(u.role) + "</option>"; }).join("");
-    $("#modePill").textContent = MODE === "demo" ? "Demo" : MODE === "live" ? "Live" : "Try";
+    $("#modePill").textContent = MODE === "demo" ? "Demo" : MODE === "live" ? "Live" : MODE === "local" ? "Local" : "Try";
     if (MODE === "live") {
       var u = HR.service.user() || {}, st = HR.backend.status();
       $("#modebar").innerHTML = '<span>Signed in as <b>' + esc(u.name || "") + "</b> · " + esc(u.role || "") + ' <span class="save-state s-' + st.state + '" id="saveState">' + saveText(st) + "</span></span>" +
         '<span class="modebar-actions"><button class="btn btn-ghost btn-sm" id="switchCompany">Switch company</button><button class="btn btn-ghost btn-sm" id="signOut">Sign out</button></span>';
       return;
     }
+    var backup = '<button class="btn btn-ghost btn-sm" id="exportData">Export backup</button><button class="btn btn-ghost btn-sm" id="importData">Import backup</button>';
+    if (MODE === "local") {
+      var last = d.lastBackup ? "last backup " + fmtAgo(d.lastBackup) : '<span class="warn-text">no backup yet</span>';
+      $("#modebar").innerHTML = "<span><b>Your company</b> · saved on this computer only · " + last + '</span><span class="modebar-actions">' + backup +
+        '<a class="btn btn-ghost btn-sm" href="?mode=try" target="_blank" rel="noopener">Sample company</a><button class="btn btn-ghost btn-sm" id="startOver">Start over</button></span>';
+      return;
+    }
     $("#modebar").innerHTML = MODE === "demo"
       ? '<span><b>Guided demo</b> · sample company, resets every visit</span><span class="modebar-actions"><button class="btn btn-ghost btn-sm" id="restartTour">Restart tour</button><a class="btn btn-primary btn-sm" href="?mode=try">Try it yourself →</a></span>'
-      : '<span><b>Test version</b> · saved only in this browser</span><span class="modebar-actions"><a class="btn btn-ghost btn-sm" href="?mode=demo">Watch demo</a><button class="btn btn-ghost btn-sm" id="startFresh">Set up my company</button><button class="btn btn-ghost btn-sm" id="resetData">Reset sample data</button></span>';
+      : '<span><b>Test version</b> · saved only in this browser</span><span class="modebar-actions"><a class="btn btn-ghost btn-sm" href="?mode=demo">Watch demo</a><button class="btn btn-ghost btn-sm" id="startFresh">Set up my company</button><button class="btn btn-ghost btn-sm" id="resetData">Reset sample data</button>' + backup + "</span>";
   }
   $("#userSelect").addEventListener("change", function (e) { HR.service.setUser(e.target.value); if (!allowed(state.route)) go(allowedList()[0]); toast("Now acting as " + HR.service.user().name + (ACCESS[HR.service.user().role] ? " · showing what a " + HR.service.user().role.toLowerCase() + " sees" : "")); });
   $("#modebar").addEventListener("click", function (e) {
     if (e.target.id === "resetData") confirmBox("Reset sample data?", "Everything you added or changed in this browser will be replaced with the sample company.", "Reset", function () { HR.store.reset(); toast("Sample data restored"); go("home"); });
     if (e.target.id === "startFresh") confirmBox("Set up your own company?", "This clears the sample company in this browser and opens the 4-step setup. You can bring the sample back with Reset sample data.", "Start setup", function () { HR.store.startFresh(); go("setup"); });
     if (e.target.id === "restartTour" && HR.tour) HR.tour.start();
+    if (e.target.id === "exportData") exportBackup();
+    if (e.target.id === "importData") importBackup();
+    if (e.target.id === "startOver") confirmBox("Start over?", "This deletes your company from this computer and opens the 4-step setup. Export a backup first if you may want it back.", "Delete and start over", function () { HR.store.startFresh(); go("setup"); }, true);
     if (e.target.id === "signOut") HR.auth.signOut();
     if (e.target.id === "switchCompany") HR.auth.switchCompany();
     if (e.target.id === "retrySave") HR.backend.flush().catch(function () {});
@@ -151,6 +163,32 @@
     });
   }
   HR.h.confirm = confirmBox;
+
+  /* ---------- backup: one JSON file with everything ---------- */
+  function exportBackup() {
+    var d = D(), name = (d.company ? d.company.name : "hrms").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+    d.lastBackup = new Date().toISOString(); HR.store.save(true);
+    var blob = new Blob([JSON.stringify(d, null, 1)], { type: "application/json" }), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name + "-hrms-backup-" + d.lastBackup.slice(0, 10) + ".json";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    renderHeader(); toast("Backup saved to your Downloads folder");
+  }
+  function importBackup() {
+    var inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json";
+    inp.addEventListener("change", function () {
+      var f = inp.files[0]; if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        var d; try { d = JSON.parse(rd.result); } catch (e) { toast("That file is not an HRMS backup.", "bad"); return; }
+        var bad = HR.store.check(d); if (bad) { toast(bad, "bad"); return; }
+        confirmBox("Load this backup?", (d.company ? d.company.name : "A company") + " · " + d.employees.length + " employee(s). It replaces everything currently in this browser.", "Load backup", function () {
+          HR.store.replace(d); toast("Backup loaded"); go(D().company ? "home" : "setup");
+        }, true);
+      };
+      rd.readAsText(f);
+    });
+    inp.click();
+  }
 
   function setTheme(name) {
     document.documentElement.setAttribute("data-theme", name);

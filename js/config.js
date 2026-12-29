@@ -12,7 +12,8 @@ HR.config = {
   // Live database (Supabase → Project Settings → API).
   // Both values are meant to be public; the database's access rules protect the data.
   // NEVER put the service_role key here.
-  // While these are empty, the app opens the test version (sample data in the browser).
-  supabaseUrl: "https://hzgsnzkxoottleythgsn.supabase.co",
-  supabaseAnonKey: "sb_publishable_Q_LF6NwjIH9jUKbohptaTg_RFJnt3Df"
+  // While these are empty (as now), the app runs on this computer only: your company is
+  // saved in this browser, with Export / Import backup. Fill them in when you go live.
+  supabaseUrl: "",
+  supabaseAnonKey: ""
 };

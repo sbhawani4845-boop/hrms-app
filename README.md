@@ -1,18 +1,19 @@
-# Business Solution HRMS (v1.2)
+# Business Solution HRMS (v1.3)
 
 End-to-end HR software where the system does about 80% of the work. It sets up your organization from an industry template, makes employee codes, turns attendance-machine punches into pay days, prepares payroll, scores candidates, drafts letters and suggests ratings. You approve or change each suggestion with one click.
 
-Plain HTML/CSS/JS on GitHub Pages, installable on phones. The live app signs in to a Supabase (PostgreSQL) database; the demo and test versions need no login.
+Plain HTML/CSS/JS, installable on phones. **For now it runs on this computer only** (no database, no login): your company is saved in the browser, with Export / Import backup. A Supabase (PostgreSQL) backend with login is built in and switches on when its keys are put in `js/config.js` at go-live.
 
 **Live:** [Demo](https://sbhawani4845-boop.github.io/hrms-app/?mode=demo) · [Try it](https://sbhawani4845-boop.github.io/hrms-app/?mode=try)
 
 This is a standalone repository. It does not depend on the Business Solution website or on the other apps (CRM, Accounting, ERP, Dashboards); each of those gets its own repository.
 
-## Three ways in
+## Ways in
 
 | Mode | URL | What it does |
 |---|---|---|
-| Live app | `/` (or `?mode=app`) | Sign in with email + password. Real data in the database, shared by everyone in the company, each person seeing what their role allows. |
+| **Your company (local)** | `/` | The default while `js/config.js` has no database keys. Starts with the 4-step setup; everything is saved in this browser on this computer. **Export backup** downloads one file with all your data; **Import backup** loads it back (or onto another computer). Updates to the app keep your data. |
+| Live app (later) | `/` once database keys are set | Sign in with email + password. Data in the database, shared by everyone in the company, each person seeing what their role allows. |
 | Demo | `?mode=demo` | Guided 16-step tour over a sample company. Resets on every visit. |
 | Try | `?mode=try` | Full test version with the sample company, saved in this browser (localStorage). **Set up my company** starts from zero; **Reset sample data** brings the sample back. |
 
@@ -48,7 +49,9 @@ Templates: IT & Services, Manufacturing, Retail, Trading & Distribution.
 
 **Who sees what** (in the test version "Acting as" stands in for login): HR sees everything; a Manager sees My space, Org chart, People (no salaries), Hiring (requests, no new jobs), Attendance and Performance; a Recruiter sees My space, Org chart, People, Manpower, Hiring and Letters; an Employee sees My space and the Org chart.
 
-## Live app: database and login (Supabase)
+## Going live later: database and login (Supabase)
+
+Not in use right now (`js/config.js` keys are empty). To switch it on: fill in the two keys, run the steps below, then import your local backup.
 
 **One-time setup**
 1. Create a Supabase project (region Mumbai). Put its Project URL and *publishable/anon* key in `js/config.js` (both are public by design; never put the `service_role` / secret key in the app).
@@ -118,11 +121,15 @@ The rule files have no DOM and no storage. The UI only calls `HR.service.*`. To 
 
 ## Run locally
 
+Double-click **`start-hrms.bat`**: it starts the app and opens http://localhost:8080 . Close its window to stop.
+
+Or by hand:
+
 ```powershell
-python -m http.server 8766 --bind 127.0.0.1
+python -m http.server 8080 --bind 127.0.0.1
 ```
 
-Then open http://127.0.0.1:8766/?mode=demo
+Your data belongs to the exact address you open (browser storage is per address), so always use **http://localhost:8080** in the same browser, and export a backup regularly. Clearing the browser's site data deletes it.
 
 ## Publishing
 

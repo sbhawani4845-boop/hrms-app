@@ -15,10 +15,12 @@
 
   var store = {
     init: function (m) {
-      mode = m; key = m === "demo" ? "bs-hrms-demo" : "bs-hrms-try";
+      mode = m; key = m === "demo" ? "bs-hrms-demo" : m === "local" ? "bs-hrms-local" : "bs-hrms-try";
       var raw = null;
       if (m !== "demo") { try { raw = JSON.parse(localStorage.getItem(key)); } catch (e) { raw = null; } }
-      data = raw && raw.version === HR.seed.VERSION ? raw : HR.seed.build();
+      // your own company is never thrown away on an update: it is brought up to date instead
+      if (m === "local") data = raw && typeof raw === "object" ? migrate(raw) : HR.seed.blank();
+      else data = raw && raw.version === HR.seed.VERSION ? raw : HR.seed.build();
       daily();
       store.save(true);
     },
@@ -29,6 +31,12 @@
       daily();
       store.save(true);
     },
+    // backup file checks before loading
+    check: function (d) {
+      if (!d || typeof d !== "object" || !Array.isArray(d.employees) || !Array.isArray(d.roles) || !("company" in d)) return "That file is not an HRMS backup.";
+      return "";
+    },
+    replace: function (d) { data = migrate(d); daily(); store.save(); },
     reset: function () { data = HR.seed.build(); daily(); store.save(); },
     startFresh: function () { data = HR.seed.blank(); store.save(); },
     get: function () { return data; },
@@ -39,6 +47,16 @@
     },
     onChange: function (fn) { listeners.push(fn); }
   };
+
+  // add anything a newer version expects, keep everything that is there
+  function migrate(d) {
+    var b = HR.seed.blank();
+    Object.keys(b).forEach(function (k) { if (d[k] == null) d[k] = b[k]; });
+    if (!d.users.length) d.users = b.users;
+    if (!E.findById(d.users, d.currentUser)) d.currentUser = d.users[0].id;
+    d.version = HR.seed.VERSION;
+    return d;
+  }
 
   /* ---------- core helpers ---------- */
   function user() { return E.findById(data.users, data.currentUser) || data.users[0]; }
