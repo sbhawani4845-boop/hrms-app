@@ -13,9 +13,9 @@
 
   var steps = [
     { title: "Welcome to Business Solution HRMS", text: "Set up a company, then run people, attendance, payroll, hiring, performance and letters — while the system does about 80% of the work. You approve or change. About two minutes.", before: function () { tab("home"); } },
-    { el: "#kpis", title: "Your company at a glance", text: "Headcount, who is in today, open positions and what is waiting for you. Click any number to jump there.", before: function () { tab("home"); } },
+    { el: "#kpis", title: "Your company at a glance", text: "Headcount, who is in today, who is on leave, what is waiting for you, open positions and this month's payroll. Below: attendance today, leave requests, expense claims, hiring, what's coming up and data problems to fix.", before: function () { tab("home"); } },
     { el: ".sg-list", title: "One inbox for every decision", text: "Missing punches, leave, interview slots, offers, hiring needs and the monthly payroll all arrive here as ready-made suggestions.", before: function () { tab("home"); } },
-    { el: function () { return card(pend("leave")); }, title: "Approve with one click", text: "Balance and team overlap are already checked. Press Next and we click Approve for you — the leave is deducted and logged.",
+    { el: function () { var s = pend("leave"), b = s && document.querySelector('[data-leave-ok="' + s.leaveId + '"]'); return b ? b.closest(".hq-row") : null; }, title: "Approve leave and claims right from Home", text: "Balance, notice and team overlap are already checked. Press Next and we click ✓ for you — the leave is deducted and logged. Expense claims work the same way, with limits checked.",
       before: function () { tab("home"); }, onNext: function () { var s = pend("leave"); if (s) HR.service.approve(s.id); } },
     { el: inView(".org-tree"), title: "Company → function → department → section → role", text: "Picked from an industry template in setup, then edit anything. Each role shows people in post against its approved bandwidth.", before: function () { tab("org", "structure"); } },
     { el: ".modal-box", title: "Bandwidth, KRAs and KPIs per role", text: "Approved positions, maximum direct reports, salary band, and weighted KRAs with measurable KPIs. Ready KRA sets load in one click.",

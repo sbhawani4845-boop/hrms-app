@@ -54,6 +54,9 @@
     var earn = { basic: r0(st.basic * f), hra: r0(st.hra * f), special: r0(st.special * f) };
     var gross = earn.basic + earn.hra + earn.special;
     var adj = 0; // one-off bonus (+) or recovery (−), edited on the run
+    var mk = year + "-" + String(month + 1).padStart(2, "0");
+    var claims = HR.claims ? HR.claims.dueInRun(data, emp.id, mk) : [];
+    var reimb = claims.reduce(function (s, c) { return s + (Number(c.approvedAmount) || 0); }, 0); // approved expense claims, not taxed
     var pf = r0(Math.min(earn.basic, PF_CAP) * 0.12);
     var esi = st.erESI ? Math.ceil(gross * 0.0075) : 0;
     var pt = professionalTax(branch.state, gross, month);
@@ -61,9 +64,10 @@
     var tds = r0(annualTax(taxable) / 12);
     var ded = pf + esi + pt + tds;
     var line = { empId: emp.id, code: emp.code, name: emp.name, days: days, paidDays: paid, lop: att.lopDays, missing: att.missing,
-      earn: earn, gross: gross, adj: adj, pf: pf, esi: esi, pt: pt, tds: tds, deductions: ded, net: gross + adj - ded,
+      earn: earn, gross: gross, adj: adj, reimb: reimb, claimIds: claims.map(function (c) { return c.id; }), pf: pf, esi: esi, pt: pt, tds: tds, deductions: ded, net: gross + adj + reimb - ded,
       erPF: r0(Math.min(earn.basic, PF_CAP) * 0.12), erESI: st.erESI ? r0(gross * 0.0325) : 0, hold: false, errors: [], flags: [] };
-    line.cost = line.gross + line.adj + line.erPF + line.erESI;
+    line.cost = line.gross + line.adj + line.reimb + line.erPF + line.erESI;
+    if (claims.length) line.flags.push(claims.length + " claim(s) · " + HR.docs.inr(reimb));
     if (!emp.ctc) line.errors.push("No CTC set");
     if (!emp.bank || !emp.bank.acc || !emp.bank.ifsc) line.errors.push("Bank account missing");
     if (tds > 0 && !emp.pan) line.errors.push("PAN missing (TDS applies)");
@@ -91,8 +95,8 @@
 
   function totals(lines) {
     return lines.filter(function (l) { return !l.hold; }).reduce(function (t, l) {
-      t.gross += l.gross + l.adj; t.net += l.net; t.pf += l.pf + l.erPF; t.esi += l.esi + l.erESI; t.pt += l.pt; t.tds += l.tds; t.cost += l.cost; t.count++; return t;
-    }, { gross: 0, net: 0, pf: 0, esi: 0, pt: 0, tds: 0, cost: 0, count: 0 });
+      t.gross += l.gross + l.adj; t.net += l.net; t.reimb += l.reimb || 0; t.pf += l.pf + l.erPF; t.esi += l.esi + l.erESI; t.pt += l.pt; t.tds += l.tds; t.cost += l.cost; t.count++; return t;
+    }, { gross: 0, net: 0, reimb: 0, pf: 0, esi: 0, pt: 0, tds: 0, cost: 0, count: 0 });
   }
 
   function blocking(run) { return run.lines.filter(function (l) { return !l.hold && l.errors.length; }); }

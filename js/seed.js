@@ -4,7 +4,7 @@
    ========================================================= */
 (function (HR) {
   "use strict";
-  var VERSION = 7;
+  var VERSION = 8;
   var WK = [1, 2, 3, 4, 5];
   function avail(days, hours) { var a = {}; days.forEach(function (d) { a[d] = hours.slice(); }); return a; }
   function ago(n) { return new Date(Date.now() - n * 86400000).toISOString(); }
@@ -64,7 +64,7 @@
       ],
       currentUser: "u1",
       templates: JSON.parse(JSON.stringify(HR.docs.LETTERS)),
-      jobs: [], candidates: [], interviews: [], suggestions: [], audit: [], requisitions: [], issues: [], increments: []
+      jobs: [], candidates: [], interviews: [], suggestions: [], audit: [], requisitions: [], issues: [], increments: [], claims: []
     };
 
     // id, name, role, branch, manager, joined, CTC (lakh), gender
@@ -209,6 +209,19 @@
     I.suggestSchedule(E.findById(d.candidates, "c3"));
     ["c6", "c2", "c1"].forEach(function (id) { I.suggestDecision(E.findById(d.candidates, id)); });
     I.suggestOffer(E.findById(d.candidates, "c5"));
+    // Expense claims: two waiting (one over the limit), one approved for this month's payroll, one paid last month
+    var wd = function (back) { for (var i = back; i < back + 7; i++) { var k = dk(-i); if (!A.isOff(k, d.company, d.holidays)) return k; } return dk(-back); };
+    var lastMon = (function () { var x = new Date(now.getFullYear(), now.getMonth() - 1, 1); return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0"); })();
+    d.claims.push(
+      { id: "cl1", empId: "e14", type: "travel", date: wd(3), amount: 2380, note: "Cab to client site and back (Infosys, Hinjewadi)", receiptName: "uber-receipt.pdf", status: "pending", createdAt: ago(0.5), approverId: "e13" },
+      { id: "cl2", empId: "e15", type: "meals", date: wd(2), amount: 1840, note: "Lunch with Pune distributor team", receiptName: "bill.jpg", status: "pending", createdAt: ago(0.3), approverId: "e13" },
+      { id: "cl3", empId: "e6", type: "phone", date: wd(8), amount: 799, note: "Mobile bill (work number)", receiptName: "airtel-bill.pdf", status: "approved", approvedAmount: 799, decidedBy: "Vikram Rao", decidedAt: ago(5), createdAt: ago(7), approverId: "e3" },
+      { id: "cl4", empId: "e9", type: "conveyance", date: lastMon + "-12", amount: 1250, note: "Fuel for site visits", receiptName: "fuel.jpg", status: "paid", approvedAmount: 1250, paidIn: lastMon, decidedBy: "Vikram Rao", decidedAt: ago(40), createdAt: ago(42), approverId: "e3" });
+    d.claims.forEach(function (c) { c.approverId = HR.claims.approverId(emp(c.empId), d); if (c.decidedBy) { var a = emp(c.approverId); c.decidedBy = a ? a.name : "Priya Sharma"; } });
+    ["cl1", "cl2"].forEach(function (id) {
+      var c = E.findById(d.claims, id), ck = HR.claims.checks(c, d).filter(function (x) { return x.level !== "ok"; }).map(function (x) { return "⚠ " + x.text; });
+      I.suggest({ type: "claim", module: "claims", claimId: id, empId: c.empId, reason: HR.docs.inr(c.amount) + " · " + HR.claims.TYPES[c.type].label + " · " + HR.docs.fmtDay(c.date) + " · “" + c.note + "”" + (ck.length ? " · " + ck.join(" · ") : " · within limit") });
+    });
     I.refreshRequests(); I.refreshKit();
     I.refreshManpower();
     I.refreshPayroll();
@@ -228,7 +241,7 @@
       shifts: [{ id: "sh-gen", name: "General", start: "09:30", end: "18:30", graceMin: 15, halfDayHours: 4.5 }], holidays: [], devices: [],
       employees: [], punches: [], leaves: [], payruns: [], letters: [], policies: POLICIES.map(function (p, i) { return { id: "pol" + (i + 1), title: p[0], body: p[1], version: 1, updatedAt: new Date().toISOString(), acks: [] }; }),
       reviews: [], users: [{ id: "u1", name: "You", role: "HR Admin", empId: "" }], currentUser: "u1",
-      templates: JSON.parse(JSON.stringify(HR.docs.LETTERS)), jobs: [], candidates: [], interviews: [], suggestions: [], audit: [], requisitions: [], issues: [], increments: [] };
+      templates: JSON.parse(JSON.stringify(HR.docs.LETTERS)), jobs: [], candidates: [], interviews: [], suggestions: [], audit: [], requisitions: [], issues: [], increments: [], claims: [] };
   }
 
   HR.seed = { VERSION: VERSION, build: build, blank: blank, SAMPLE_CVS: SAMPLE_CVS, SAMPLE_PEOPLE: SAMPLE_PEOPLE, SAMPLE_DEVICE: SAMPLE_DEVICE };

@@ -27,7 +27,7 @@
     // Live mode: data comes from the backend and every save is handed to persistFn
     initWith: function (d, persistFn) {
       mode = "live"; data = d; persist = persistFn;
-      ["requisitions", "issues", "increments"].forEach(function (k) { data[k] = data[k] || []; });
+      ["requisitions", "issues", "increments", "claims"].forEach(function (k) { data[k] = data[k] || []; });
       daily();
       store.save(true);
     },
@@ -205,7 +205,7 @@
   // Everything the system does by itself when the app opens
   function daily() {
     if (!data.company) return;
-    ["requisitions", "issues", "increments"].forEach(function (k) { data[k] = data[k] || []; });
+    ["requisitions", "issues", "increments", "claims"].forEach(function (k) { data[k] = data[k] || []; });
     if (canAutomate() && HR.pol) {
       var cr = HR.pol.accrue(data);
       if (cr.length) {
@@ -612,6 +612,39 @@
       closeSuggestions(function (s) { return s.type === "leave" && s.leaveId === id; }, approve ? "approved" : "changed");
       log(approve ? "Approved leave" : "Rejected leave", e.name + " · " + l.type + " · " + l.days + " day(s)" + (note ? " · " + note : "")); store.save(); return { ok: true };
     },
+    /* ===== expense claims ===== */
+    raiseClaim: function (c) {
+      data.claims = data.claims || [];
+      c.amount = Math.round(Number(c.amount) * 100) / 100;
+      var errs = HR.claims.validate(c, data);
+      if (errs.length) return { ok: false, errors: errs };
+      var e = emp(c.empId), T = HR.claims.rules(data.company)[c.type];
+      c.id = uid("cl"); c.status = "pending"; c.createdAt = nowIso(); c.approverId = HR.claims.approverId(e, data);
+      data.claims.push(c);
+      var ck = HR.claims.checks(c, data).filter(function (x) { return x.level !== "ok"; }).map(function (x) { return "⚠ " + x.text; });
+      var ap = c.approverId ? emp(c.approverId) : null;
+      suggest({ type: "claim", module: "claims", claimId: c.id, empId: c.empId,
+        reason: HR.docs.inr(c.amount) + " · " + T.label + " · " + HR.docs.fmtDay(c.date) + " · “" + c.note + "”" + (ap ? " · approver " + ap.name : "") + (ck.length ? " · " + ck.join(" · ") : " · within limit") });
+      log("Claim raised", e.name + " · " + T.label + " · " + HR.docs.inr(c.amount)); store.save(); return { ok: true, claim: c };
+    },
+    saveClaimRules: function (rules) {
+      data.company.claimRules = rules;
+      log("Claim limits changed", Object.keys(rules).map(function (k) { return k + " " + HR.docs.inr(rules[k].limit) + "/" + rules[k].per; }).join(", ")); store.save(); return { ok: true };
+    },
+    decideClaim: function (id, approve, note, amount) {
+      var c = find("claims", id); if (!c || c.status !== "pending") return { ok: false, errors: ["This claim is no longer waiting for a decision."] };
+      var e = emp(c.empId);
+      if (!approve && !String(note || "").trim()) return { ok: false, errors: ["Add a reason so " + e.name.split(" ")[0] + " knows why."] };
+      var amt = amount == null ? c.amount : Math.round(Number(amount) * 100) / 100;
+      if (approve && !(amt > 0)) return { ok: false, errors: ["Approved amount must be more than zero (or reject the claim)."] };
+      if (approve && amt > c.amount) return { ok: false, errors: ["You can't approve more than was claimed (" + HR.docs.inr(c.amount) + ")."] };
+      if (approve && amt < c.amount && !String(note || "").trim()) return { ok: false, errors: ["Add a reason for approving less than claimed."] };
+      c.status = approve ? "approved" : "rejected"; c.approvedAmount = approve ? amt : 0; c.decidedBy = user().name; c.decidedAt = nowIso(); c.note2 = note || "";
+      closeSuggestions(function (s) { return s.type === "claim" && s.claimId === id; }, approve && amt === c.amount ? "approved" : "changed");
+      log(approve ? "Approved claim" : "Rejected claim", e.name + " · " + HR.docs.inr(approve ? amt : c.amount) + (approve && amt < c.amount ? " of " + HR.docs.inr(c.amount) : "") + (note ? " · " + note : ""));
+      store.save(); return { ok: true, amount: amt };
+    },
+
     saveHoliday: function (h) {
       if (!h.date || !String(h.name || "").trim()) return { ok: false, errors: ["Date and name are required."] };
       if (data.holidays.some(function (o) { return o.date === h.date; })) return { ok: false, errors: ["There is already a holiday on that date."] };
@@ -637,7 +670,8 @@
     approveRun: function (run) {
       var b = HR.pay.blocking(run);
       if (b.length) return { ok: false, errors: b.map(function (l) { return l.name + ": " + l.errors.join(", ") + " — fix it or hold this salary."; }) };
-      run.lines.forEach(function (l) { l.net = l.gross + (Number(l.adj) || 0) - l.deductions; l.cost = l.gross + (Number(l.adj) || 0) + l.erPF + l.erESI; });
+      run.lines.forEach(function (l) { var rb = Number(l.reimb) || 0; l.net = l.gross + (Number(l.adj) || 0) + rb - l.deductions; l.cost = l.gross + (Number(l.adj) || 0) + rb + l.erPF + l.erESI; });
+      run.lines.forEach(function (l) { if (!l.hold) (l.claimIds || []).forEach(function (id) { var c = find("claims", id); if (c) { c.status = "paid"; c.paidIn = run.month; } }); });
       data.payruns = data.payruns.filter(function (p) { return p.month !== run.month; });
       data.payruns.push({ id: uid("pr"), month: run.month, status: "approved", lines: run.lines, totals: HR.pay.totals(run.lines), approvedBy: user().name, approvedAt: nowIso() });
       closeSuggestions(function (s) { return s.type === "payroll" && s.month === run.month; }, "approved");
@@ -722,6 +756,10 @@
           r = service.regularize(s.empId, s.date); return { ok: true, msg: "Marked present" };
         case "leave":
           r = service.decideLeave(s.leaveId, true); return r.ok ? { ok: true, msg: "Leave approved" } : r;
+        case "claim":
+          var cl = find("claims", s.claimId);
+          if (cl && HR.claims.suggestedAmount(cl, data) < cl.amount) return { ok: false, errors: ["Over the claim limit: check the amount to approve."] };
+          r = service.decideClaim(s.claimId, true); return r.ok ? { ok: true, msg: "Claim approved · paid with the next payroll" } : r;
         case "hirereq":
           r = service.decideRequisition(s.reqId, true);
           return r.ok ? { ok: true, msg: "Request approved · job open: " + r.job.title + " (" + r.job.location + ")" } : r;

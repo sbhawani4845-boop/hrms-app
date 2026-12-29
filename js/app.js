@@ -100,7 +100,7 @@
   ].filter(function (n) { return n[0] !== "access" || MODE === "live"; });
   var BOTTOM = ["home", "me", "people", "attendance"];
   // Who sees what. HR roles see everything; others get a focused app.
-  var ACCESS = { Employee: ["me", "orgchart"], Manager: ["me", "orgchart", "people", "attendance", "performance", "hiring"], Recruiter: ["me", "orgchart", "people", "manpower", "hiring", "docs"] };
+  var ACCESS = { Employee: ["me", "orgchart"], Manager: ["home", "me", "orgchart", "people", "attendance", "performance", "hiring"], Recruiter: ["me", "orgchart", "people", "manpower", "hiring", "docs"] };
   function allowedList() { var u = HR.service.user(), a = u && ACCESS[u.role]; return a || NAV.map(function (n) { return n[0]; }); }
   function allowed(id) { return id === "setup" || allowedList().indexOf(id) > -1; }
 
@@ -230,7 +230,8 @@
   HR.ui = { render: render, go: go, MODE: MODE, toast: toast, closeModal: closeModal, openModal: openModal, state: state };
 
   /* ---------- suggestions (shared inbox) ---------- */
-  var MOD_LABEL = { hiring: "Hiring", attendance: "Attendance", payroll: "Payroll", manpower: "Manpower", org: "Organization", people: "People" };
+  var MOD_LABEL = { hiring: "Hiring", attendance: "Attendance", payroll: "Payroll", manpower: "Manpower", org: "Organization", people: "People", claims: "Claims" };
+  HR.h.modLabel = function (m) { return MOD_LABEL[m] || m; };
   function suggestionCard(s) {
     var T = HR.sgTypes[s.type]; if (!T) return "";
     var title = T.title(s); if (!title) return "";
@@ -241,8 +242,8 @@
       '<button class="btn btn-ghost btn-sm" data-change="' + s.id + '">Change</button>' +
       '<span class="muted small sg-mod">' + (MOD_LABEL[s.module] || "") + "</span></div></article>";
   }
-  function suggestionList(filter) {
-    var p = HR.service.pending().filter(function (s) { return !filter || s.module === filter; });
+  function suggestionList(filter, skipTypes) {
+    var p = HR.service.pending().filter(function (s) { return (!filter || s.module === filter) && !(skipTypes && skipTypes.indexOf(s.type) > -1); });
     if (!p.length) return empty("All caught up.", "New suggestions appear here as the system finds work for you.");
     return '<div class="sg-list">' + p.map(suggestionCard).join("") + "</div>";
   }
@@ -263,43 +264,6 @@
   });
 
   /* ---------- views that live here ---------- */
-  HR.views.home = {
-    render: function () {
-      var d = D(), A = HR.att, today = A.dkey(new Date());
-      var active = d.employees.filter(function (e) { return e.status === "active"; });
-      var present = 0, late = 0, onLeave = 0;
-      active.forEach(function (e) {
-        var ps = d.punches.filter(function (p) { return p.empId === e.id && A.dkey(p.at) === today; }).map(function (p) { return p.at; }).sort();
-        var st = A.dayStatus(e, today, ps, d, today);
-        if (st.code === "IN" || st.code === "P" || st.code === "L") present++;
-        if (ps[0] && A.dayStatus(e, today, [ps[0], ps[0]], d, today).late) late++;
-        if (st.code === "LV" || st.code === "LWP") onLeave++;
-      });
-      var mp = HR.org.manpower(d), gaps = mp.reduce(function (s, m) { return s + m.gap; }, 0), approved = mp.reduce(function (s, m) { return s + m.approved; }, 0);
-      var last = d.payruns.filter(function (p) { return p.status === "approved"; }).sort(function (a, b) { return a.month < b.month ? 1 : -1; })[0];
-      var off = A.isOff(today, d.company, d.holidays);
-      var kp = [
-        ["Employees", active.length, "people", approved + " approved positions"],
-        ["In today", off ? "—" : present + "/" + active.length, "attendance", off ? off.label : late + " late · " + onLeave + " on leave"],
-        ["Open positions", gaps, "manpower", d.jobs.filter(function (j) { return j.status === "open"; }).length + " jobs live"],
-        ["Last payroll", last ? HR.docs.lakh(last.totals.net) : "—", "payroll", last ? last.month + " · net" : "not run yet"]
-      ];
-      var p = HR.service.pending(), mods = {};
-      p.forEach(function (s) { mods[s.module] = (mods[s.module] || 0) + 1; });
-      var f = sub("home", "all");
-      return '<div class="view-head"><div><h2>Good ' + (new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening") + ", " + esc(HR.service.user().name.split(" ")[0]) + '</h2><p class="muted">The system did the routine work. ' + p.length + " item(s) wait for your approval.</p></div>" +
-        (p.length > 1 ? '<button class="btn btn-ghost btn-sm" id="approveAll">✓ Approve all (' + p.length + ")</button>" : "") + "</div>" +
-        '<section class="kpis" id="kpis">' + kp.map(function (k) { return '<a class="kpi" href="#/' + k[2] + '"><b>' + k[1] + "</b><span>" + k[0] + '</span><em>' + esc(k[3]) + "</em></a>"; }).join("") + "</section>" +
-        '<div class="sg-filter" data-subtabs="home"><button data-sub="all" aria-selected="' + (f === "all") + '">All ' + p.length + "</button>" +
-        Object.keys(mods).map(function (m) { return '<button data-sub="' + m + '" aria-selected="' + (f === m) + '">' + (MOD_LABEL[m] || m) + " " + mods[m] + "</button>"; }).join("") + "</div>" +
-        '<div id="inbox">' + suggestionList(f === "all" ? null : f) + "</div>";
-    },
-    mount: function (el) {
-      var b = $("#approveAll", el);
-      if (b) b.addEventListener("click", function () { var r = HR.service.approveAll(); toast(r.done + " approved" + (r.failed ? " · " + r.failed + " need your input" : ""), "ok"); });
-    }
-  };
-
   HR.views.audit = {
     render: function () {
       var d = D();

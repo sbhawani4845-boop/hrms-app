@@ -18,7 +18,7 @@
 
   function draft() {
     var k = key(sel), run = S.computeRun(sel.y, sel.m), ed = edits[k] || {};
-    run.lines.forEach(function (l) { var x = ed[l.empId]; if (x) { l.hold = !!x.hold; l.adj = Number(x.adj) || 0; l.net = l.gross + l.adj - l.deductions; l.cost = l.gross + l.adj + l.erPF + l.erESI; } });
+    run.lines.forEach(function (l) { var x = ed[l.empId]; if (x) { l.hold = !!x.hold; l.adj = Number(x.adj) || 0; l.net = l.gross + l.adj + (l.reimb || 0) - l.deductions; l.cost = l.gross + l.adj + (l.reimb || 0) + l.erPF + l.erESI; } });
     run.totals = HR.pay.totals(run.lines);
     return run;
   }
@@ -26,17 +26,17 @@
   function totalsBar(t) {
     return '<section class="kpis">' + [["Net pay", h.inr(t.net)], ["Gross", h.inr(t.gross)], ["Cost to company", h.inr(t.cost)], ["Employees paid", t.count]]
       .map(function (k) { return '<div class="kpi"><b>' + k[1] + "</b><span>" + k[0] + "</span></div>"; }).join("") + "</section>" +
-      '<p class="small muted">Statutory: PF ' + h.inr(t.pf) + " (employee + employer) · ESI " + h.inr(t.esi) + " · Professional tax " + h.inr(t.pt) + " · TDS " + h.inr(t.tds) + "</p>";
+      '<p class="small muted">Statutory: PF ' + h.inr(t.pf) + " (employee + employer) · ESI " + h.inr(t.esi) + " · Professional tax " + h.inr(t.pt) + " · TDS " + h.inr(t.tds) + (t.reimb ? " · Expense claims paid " + h.inr(t.reimb) + " (not taxed)" : "") + "</p>";
   }
 
   function table(run, editable) {
-    return '<div class="card table-wrap"><table class="pay"><thead><tr>' + (editable ? "<th>Hold</th>" : "") + '<th>Employee</th><th>Paid days</th><th>Gross</th><th>Bonus / recovery</th><th>PF</th><th>ESI</th><th>PT</th><th>TDS</th><th>Net</th><th>Checks</th>' + (editable ? "" : "<th></th>") + "</tr></thead><tbody>" +
+    return '<div class="card table-wrap"><table class="pay"><thead><tr>' + (editable ? "<th>Hold</th>" : "") + '<th>Employee</th><th>Paid days</th><th>Gross</th><th>Bonus / recovery</th><th>Claims</th><th>PF</th><th>ESI</th><th>PT</th><th>TDS</th><th>Net</th><th>Checks</th>' + (editable ? "" : "<th></th>") + "</tr></thead><tbody>" +
       run.lines.map(function (l) {
         var issues = l.errors.map(function (x) { return '<span class="tag bad-tag">' + esc(x) + "</span>"; }).join("") + l.flags.map(function (x) { return '<span class="tag warn">' + esc(x) + "</span>"; }).join("");
         return '<tr class="' + (l.hold ? "held" : "") + '">' + (editable ? '<td><input type="checkbox" data-hold="' + l.empId + '"' + (l.hold ? " checked" : "") + "></td>" : "") +
           '<td class="nowrap"><b>' + esc(l.name) + '</b> <span class="muted small">' + esc(l.code) + "</span></td><td>" + l.paidDays + "/" + l.days + (l.lop ? ' <span class="bad small">−' + l.lop + "</span>" : "") +
           "</td><td>" + h.inr(l.gross) + "</td><td>" + (editable ? '<input type="number" class="short" data-adj="' + l.empId + '" value="' + (l.adj || "") + '" placeholder="0">' : (l.adj ? h.inr(l.adj) : "—")) +
-          "</td><td>" + h.inr(l.pf) + "</td><td>" + (l.esi ? h.inr(l.esi) : "—") + "</td><td>" + (l.pt ? h.inr(l.pt) : "—") + "</td><td>" + (l.tds ? h.inr(l.tds) : "—") + "</td><td><b>" + (l.hold ? "On hold" : h.inr(l.net)) + "</b></td>" +
+          "</td><td>" + (l.reimb ? h.inr(l.reimb) : "—") + "</td><td>" + h.inr(l.pf) + "</td><td>" + (l.esi ? h.inr(l.esi) : "—") + "</td><td>" + (l.pt ? h.inr(l.pt) : "—") + "</td><td>" + (l.tds ? h.inr(l.tds) : "—") + "</td><td><b>" + (l.hold ? "On hold" : h.inr(l.net)) + "</b></td>" +
           '<td class="checks">' + (issues || '<span class="ok-text small">✓</span>') + (l.errors.length ? ' <button class="link small" data-fix="' + l.empId + '">Fix</button>' : "") + "</td>" +
           (editable ? "" : '<td><button class="btn btn-ghost btn-sm" data-slip="' + l.empId + '"' + (l.hold ? " disabled" : "") + ">Payslip</button></td>") + "</tr>";
       }).join("") + "</tbody></table></div>";
@@ -77,7 +77,8 @@
       "<tr><td>HRA</td><td class=\"right\">" + h.inr(l.earn.hra) + "</td><td>ESI</td><td class=\"right\">" + h.inr(l.esi) + "</td></tr>" +
       "<tr><td>Special allowance</td><td class=\"right\">" + h.inr(l.earn.special) + "</td><td>Professional tax</td><td class=\"right\">" + h.inr(l.pt) + "</td></tr>" +
       "<tr><td>" + (l.adj ? "Bonus / recovery" : "") + '</td><td class="right">' + (l.adj ? h.inr(l.adj) : "") + "</td><td>Income tax (TDS)</td><td class=\"right\">" + h.inr(l.tds) + "</td></tr>" +
-      "<tr class=\"tot\"><td>Total earnings</td><td class=\"right\">" + h.inr(l.gross + (l.adj || 0)) + "</td><td>Total deductions</td><td class=\"right\">" + h.inr(l.deductions) + "</td></tr></tbody></table>" +
+      (l.reimb ? "<tr><td>Expense reimbursement</td><td class=\"right\">" + h.inr(l.reimb) + "</td><td></td><td></td></tr>" : "") +
+      "<tr class=\"tot\"><td>Total earnings</td><td class=\"right\">" + h.inr(l.gross + (l.adj || 0) + (l.reimb || 0)) + "</td><td>Total deductions</td><td class=\"right\">" + h.inr(l.deductions) + "</td></tr></tbody></table>" +
       '<p class="ps-net">Net pay: <b>' + h.inr(l.net) + '</b><br><span class="small">' + HR.docs.inWords(l.net) + "</span></p>" +
       '<p class="small muted">Computer-generated payslip. Paid to account ••••' + esc(((e.bank || {}).acc || "").slice(-4)) + ".</p></div>" +
       '<div class="form-actions no-print"><button class="btn btn-ghost" data-close>Close</button><button class="btn btn-primary" onclick="window.print()">Print / Save PDF</button></div>';
@@ -95,7 +96,7 @@
       if (!sel) sel = defMonth();
       var t = h.sub("payroll", "run");
       return '<div class="view-head"><div><h2>Payroll</h2><p class="muted">Prepared from CTC and attendance. Review the flags, approve, send payslips.</p></div></div>' +
-        h.tabs("payroll", [["run", "Monthly run"], ["structures", "Salary structures"]], t) + (t === "run" ? viewRun() : viewStructures()) +
+        h.tabs("payroll", [["run", "Monthly run"], ["claims", "Expense claims" + (HR.claimsUI ? HR.claimsUI.pendingBadge() : "")], ["structures", "Salary structures"]], t) + (t === "run" ? viewRun() : t === "claims" ? HR.claimsUI.viewAll() : viewStructures()) +
         '<p class="muted small">Rules are simplified (PF, ESI, professional tax for major states, new-regime TDS FY 2025-26). Check with your CA before paying real salaries.</p>';
     },
     mount: function (el) {
@@ -112,7 +113,9 @@
           h.toast(label(sel) + " payroll approved · net " + h.inr(r.totals.net) + " · payslips ready", "ok");
         }
         if (t.id === "rerun") h.confirm("Re-open " + label(sel) + "?", "The approved run is replaced by a new draft. Payslips already sent stay as they are.", "Re-open", function () {
-          var d = h.D(); d.payruns = d.payruns.filter(function (p) { return p.month !== k; }); HR.store.save(); h.toast("Re-opened as draft");
+          var d = h.D(); d.payruns = d.payruns.filter(function (p) { return p.month !== k; });
+          (d.claims || []).forEach(function (c) { if (c.paidIn === k) { c.status = "approved"; c.paidIn = null; } });
+          HR.store.save(); h.toast("Re-opened as draft");
         });
         var run = approvedRun(k);
         if (t.id === "bankFile") download("salary-transfer-" + k + ".csv", [["Employee code", "Name", "Account", "IFSC", "Amount"]].concat(run.lines.filter(function (l) { return !l.hold; }).map(function (l) { var e = h.emp(l.empId) || {}; return [l.code, l.name, (e.bank || {}).acc, (e.bank || {}).ifsc, l.net]; })));

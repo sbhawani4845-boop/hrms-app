@@ -1,4 +1,4 @@
-# Business Solution HRMS (v1.3)
+# Business Solution HRMS (v1.4)
 
 End-to-end HR software where the system does about 80% of the work. It sets up your organization from an industry template, makes employee codes, turns attendance-machine punches into pay days, prepares payroll, scores candidates, drafts letters and suggests ratings. You approve or change each suggestion with one click.
 
@@ -30,8 +30,9 @@ Templates: IT & Services, Manufacturing, Retail, Trading & Distribution.
 
 ## Modules
 
-- **Home**: one inbox for every suggestion (missing punch, leave, interview slot, offer, new employee, hiring need, monthly payroll) with Approve, Change and Approve all. Headline numbers on top.
-- **My space** (employee self-service, phone-first): punch in/out, this month's attendance, leave balance and apply, payslips, my KPIs, policies to acknowledge, my letters.
+- **Home** (HR): today at a glance. Headcount with joiners and leavers, present today, on leave, what is waiting for you, open positions and this month's payroll. Then cards for attendance today (on time, late, on leave, not in yet, with names and a 7-day trend), leave requests and expense claims you can approve or reject right there (balance, notice, team overlap and claim limits already checked), hiring (funnel, interviews this week, requests), coming up in 30 days (holidays, work anniversaries, probation ends, birthdays, scheduled increments) and needs attention (missing bank/PAN, missing punches, managers over span, pending policy acknowledgements, items due). Everything else the system prepared is listed below with Approve / Change and Approve all. **Managers** get their own Home: team today, team leave and claims to decide, hiring requests, interviews they are on, coming up for the team.
+- **Expense claims**: employees claim travel, local conveyance/fuel, meals, mobile/internet, medical and other expenses from My space with a photo of the bill. The system checks limits (per claim, month or year), duplicates, the 90-day window, missing bills and claims on leave days. The manager (or HR) approves in one click, or approves less with a reason; approved claims are paid with the next payroll as a non-taxed reimbursement and show on the payslip. Payroll › Expense claims lists everything and sets the limits.
+- **My space** (employee self-service, phone-first): punch in/out, this month's attendance, leave balance and apply, expense claims, payslips, my KPIs, policies to acknowledge, my letters.
 - **Org chart** (everyone): drawn the way large companies do it. CEO on top, uniform cards (initials, name, title, department, location) with a colour per function, straight connector lines, vacant seats as dashed cards, small teams hanging in a column under their manager, a direct-report count under each card to expand or collapse. *Reporting lines* or *Departments* view (head, positions filled vs approved, roles). Find a person, branch filter, zoom, Fit (whole company), Top levels / Expand all, drag to move, print / PDF.
 - **Organization**: structure tree with filled/approved per role, roles with bandwidth, KRA/KPI editor (ready KRA sets load in one click) and **items issued** (what the role gets and how often), branches, company settings, employee-code pattern (`{PREFIX}`, `{BR}`, `{YY}`, `{SEQ}`), shift, and the switch that closes direct adding of people.
 - **People**: directory with search, filters and CSV export. While you load your existing staff, add employees one by one or in bulk (code preview, manager suggestion, CTC from the band, PAN/IFSC/phone/duplicate checks). Then **close direct adding**: from then on new people join only through hiring request → approval → job → offer → onboarding. Profile with job, pay and increment history (HR only), attendance strip, leave, items with the person, performance and letters. Exit lists returnable items to collect.
@@ -47,7 +48,7 @@ Templates: IT & Services, Manufacturing, Retail, Trading & Distribution.
 - **Letters & policies**: offer, appointment, increment, experience and relieving letters from editable templates (`{{name}}`, `{{ctc}}`…), amount in words in the Indian system, print or save as PDF. An increment letter records an increment (salary changes on its effective date). Policies with acknowledgement tracking and reminders; editing a policy creates a new version and asks everyone again.
 - **Audit log**: every approval, change and action, with who did it and when.
 
-**Who sees what** (in the test version "Acting as" stands in for login): HR sees everything; a Manager sees My space, Org chart, People (no salaries), Hiring (requests, no new jobs), Attendance and Performance; a Recruiter sees My space, Org chart, People, Manpower, Hiring and Letters; an Employee sees My space and the Org chart.
+**Who sees what** (in the test version "Acting as" stands in for login): HR sees everything; a Manager sees Home (their team), My space, Org chart, People (no salaries), Hiring (requests, no new jobs), Attendance and Performance; a Recruiter sees My space, Org chart, People, Manpower, Hiring and Letters; an Employee sees My space and the Org chart.
 
 ## Going live later: database and login (Supabase)
 

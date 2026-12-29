@@ -146,7 +146,7 @@
     return errs;
   }
 
-  HR.att = { CODES: CODES, LEAVE_TYPES: LEAVE_TYPES, dkey: dkey, parseKey: parseKey, hm: hm, isOff: isOff, punchesByDay: punchesByDay,
+  HR.att = { CODES: CODES, LEAVE_TYPES: LEAVE_TYPES, dkey: dkey, parseKey: parseKey, hm: hm, mins: mins, isOff: isOff, punchesByDay: punchesByDay,
     dayStatus: dayStatus, monthSummary: monthSummary, monthDays: monthDays, parseDeviceFile: parseDeviceFile, newPunches: newPunches,
     leaveDays: leaveDays, validateLeave: validateLeave };
 })(window.HR = window.HR || {});

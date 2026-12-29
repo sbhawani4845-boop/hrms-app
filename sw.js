@@ -1,7 +1,7 @@
 /* Offline support: serve the app shell from cache, refresh it in the background. */
-var CACHE = "bs-hrms-v5";
+var CACHE = "bs-hrms-v6";
 var FILES = ["./", "index.html", "css/app.css", "icon.svg", "manifest.webmanifest",
-  "js/config.js", "js/engine.js", "js/org.js", "js/attendance.js", "js/payroll.js", "js/docs.js", "js/policy.js", "js/seed.js", "js/store.js", "js/backend.js", "js/auth.js", "js/app.js", "js/tour.js",
+  "js/config.js", "js/engine.js", "js/org.js", "js/attendance.js", "js/payroll.js", "js/docs.js", "js/policy.js", "js/claims.js", "js/views/claims.js", "js/views/home.js", "js/seed.js", "js/store.js", "js/backend.js", "js/auth.js", "js/app.js", "js/tour.js",
   "js/views/setup.js", "js/views/org.js", "js/views/orgchart.js", "js/views/people.js", "js/views/hiring.js", "js/views/attendance.js", "js/views/payroll.js", "js/views/performance.js", "js/views/docs.js", "js/views/me.js", "js/views/access.js"];
 
 self.addEventListener("install", function (e) {

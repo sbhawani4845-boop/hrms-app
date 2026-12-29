@@ -1,6 +1,6 @@
 /* =========================================================
    My space: employee self-service, built mobile-first.
-   Punch in/out, attendance, leave, payslips, KPIs, policies, letters.
+   Punch in/out, attendance, leave, expense claims, payslips, KPIs, policies, letters.
    ========================================================= */
 (function (HR) {
   "use strict";
@@ -39,6 +39,7 @@
         '<div class="bal"><span><b>' + (e.leave.CL || 0) + "</b>Casual</span><span><b>" + (e.leave.SL || 0) + "</b>Sick</span><span><b>" + (e.leave.EL || 0) + "</b>Earned</span></div>" +
         '<p class="muted small">Next credit ' + HR.docs.fmtDay(A.dkey(nx)) + ": " + HR.pol.TYPES.filter(function (t) { return HR.pol.periodOf(nx, LR[t].credit) !== HR.pol.periodOf(new Date(), LR[t].credit); }).map(function (t) { return "+" + HR.pol.perCredit(LR[t]) + " " + t; }).join(", ") + "</p>" +
         (myLeaves.length ? '<ul class="plain small">' + myLeaves.map(function (l) { return "<li>" + esc(l.type) + " · " + h.fmtShort(l.from) + (l.to !== l.from ? " – " + h.fmtShort(l.to) : "") + ' · <span class="tag ' + (l.status === "approved" ? "ok" : l.status === "pending" ? "warn" : "") + '">' + l.status + "</span></li>"; }).join("") + "</ul>" : "") + "</section>" +
+        HR.claimsUI.myClaims(e) +
         '<section class="card"><b>Payslips</b>' + (slips.length ? '<ul class="plain">' + slips.slice(0, 6).map(function (p) { var l = p.lines.filter(function (x) { return x.empId === e.id; })[0]; return '<li><button class="link" data-slip="' + p.month + '">' + p.month + "</button> · net " + h.inr(l.net) + "</li>"; }).join("") + "</ul>" : '<p class="muted small">None yet.</p>') + "</section>" +
         '<section class="card"><b>My KPIs — ' + HR.docs.quarterOf() + "</b>" + (sc.overall != null ? '<p><b class="big">' + sc.overall + "</b> " + h.stars(sc.rating.stars) + "</p>" : "") +
         (role ? '<ul class="plain small">' + role.kras.map(function (k) { return "<li>" + esc(k.title) + " (" + k.weight + "%): " + k.kpis.map(function (p) { return esc(p.name) + " → " + p.target + " " + esc(p.unit); }).join("; ") + "</li>"; }).join("") + "</ul>" : "") + "</section>" +
