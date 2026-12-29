@@ -92,7 +92,7 @@
       row[3].forEach(function (r) {
         out.roles.push({ id: "r-" + slug(r[0]), title: r[0], sectionId: sc.id, grade: r[6],
           bandwidth: { positions: r[1], maxReports: r[2], hoursPerWeek: 45 },
-          ctcMin: r[4] * 100000, ctcMax: r[5] * 100000, kras: kras(r[3]) });
+          ctcMin: r[4] * 100000, ctcMax: r[5] * 100000, kras: kras(r[3]), kit: HR.pol ? HR.pol.kitFor(r[3]) : [] });
       });
     });
     return out;

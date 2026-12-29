@@ -92,13 +92,13 @@
 
   /* ---------- navigation ---------- */
   var NAV = [
-    ["home", "Home", "⌂"], ["me", "My space", "☺"], ["org", "Organization", "▦"], ["people", "People", "👥"], ["manpower", "Manpower plan", "▤"],
+    ["home", "Home", "⌂"], ["me", "My space", "☺"], ["org", "Organization", "▦"], ["orgchart", "Org chart", "⧉"], ["people", "People", "👥"], ["manpower", "Manpower plan", "▤"],
     ["hiring", "Hiring", "✚"], ["attendance", "Attendance & leave", "◷"], ["payroll", "Payroll", "₹"], ["performance", "Performance", "◎"],
     ["docs", "Letters & policies", "✉"], ["access", "Users & access", "🔑"], ["audit", "Audit log", "☰"]
   ].filter(function (n) { return n[0] !== "access" || MODE === "live"; });
   var BOTTOM = ["home", "me", "people", "attendance"];
   // Who sees what. HR roles see everything; others get a focused app.
-  var ACCESS = { Employee: ["me"], Manager: ["me", "people", "attendance", "performance", "hiring"], Recruiter: ["me", "people", "manpower", "hiring", "docs"] };
+  var ACCESS = { Employee: ["me", "orgchart"], Manager: ["me", "orgchart", "people", "attendance", "performance", "hiring"], Recruiter: ["me", "orgchart", "people", "manpower", "hiring", "docs"] };
   function allowedList() { var u = HR.service.user(), a = u && ACCESS[u.role]; return a || NAV.map(function (n) { return n[0]; }); }
   function allowed(id) { return id === "setup" || allowedList().indexOf(id) > -1; }
 
@@ -174,6 +174,7 @@
   window.addEventListener("hashchange", function () { fromHash(); render(); window.scrollTo(0, 0); });
 
   function render() {
+    if (!D().company && state.route !== "setup") { state.route = "setup"; history.replaceState(null, "", "#/setup"); }
     if (D().company && !allowed(state.route)) { state.route = allowedList()[0]; history.replaceState(null, "", "#/" + state.route); }
     renderHeader(); renderNav();
     var v = HR.views[state.route], el = $("#view");
@@ -191,7 +192,7 @@
   HR.ui = { render: render, go: go, MODE: MODE, toast: toast, closeModal: closeModal, openModal: openModal, state: state };
 
   /* ---------- suggestions (shared inbox) ---------- */
-  var MOD_LABEL = { hiring: "Hiring", attendance: "Attendance", payroll: "Payroll", manpower: "Manpower", org: "Organization" };
+  var MOD_LABEL = { hiring: "Hiring", attendance: "Attendance", payroll: "Payroll", manpower: "Manpower", org: "Organization", people: "People" };
   function suggestionCard(s) {
     var T = HR.sgTypes[s.type]; if (!T) return "";
     var title = T.title(s); if (!title) return "";

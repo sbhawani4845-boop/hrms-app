@@ -4,7 +4,7 @@
    ========================================================= */
 (function (HR) {
   "use strict";
-  var VERSION = 6;
+  var VERSION = 7;
   var WK = [1, 2, 3, 4, 5];
   function avail(days, hours) { var a = {}; days.forEach(function (d) { a[d] = hours.slice(); }); return a; }
   function ago(n) { return new Date(Date.now() - n * 86400000).toISOString(); }
@@ -39,7 +39,7 @@
     var d = {
       version: VERSION,
       company: { name: "Sunrise Technologies", legalName: "Sunrise Technologies Pvt Ltd", industry: "IT & Services", codePrefix: "SUN", codePattern: "{PREFIX}-{SEQ}",
-        weeklyOff: [0, 6], fyStartMonth: 4, setupDone: true },
+        weeklyOff: [0, 6], fyStartMonth: 4, setupDone: true, peopleLocked: true },
       branches: [
         { id: "b-blr", name: "Bengaluru HQ", code: "BLR", city: "Bengaluru", state: "Karnataka", address: "Outer Ring Road, Bengaluru 560103" },
         { id: "b-mum", name: "Mumbai", code: "MUM", city: "Mumbai", state: "Maharashtra", address: "Andheri East, Mumbai 400069" },
@@ -64,7 +64,7 @@
       ],
       currentUser: "u1",
       templates: JSON.parse(JSON.stringify(HR.docs.LETTERS)),
-      jobs: [], candidates: [], interviews: [], suggestions: [], audit: []
+      jobs: [], candidates: [], interviews: [], suggestions: [], audit: [], requisitions: [], issues: [], increments: []
     };
 
     // id, name, role, branch, manager, joined, CTC (lakh), gender
@@ -181,6 +181,23 @@
     var ap = HR.docs.render(d.templates.appointment.body, HR.docs.varsForEmployee(emp("e5"), d));
     d.letters.push({ id: "lt1", type: "appointment", empId: "e5", title: "Appointment letter — Aditya Joshi", text: ap.text, status: "issued", createdAt: ago(57), by: "Priya Sharma" });
 
+    // Items issued: everyone has their kit except the newest joiner; one box of visiting cards is due
+    d.employees.forEach(function (e) {
+      if (e.id === "e5") return;
+      var role = E.findById(d.roles, e.roleId); (role.kit || []).forEach(function (k) {
+        var on = e.doj, n = HR.pol.monthsBetween(e.doj, A.dkey(now));
+        if (k.every) on = HR.pol.addMonths(e.doj, k.every * Math.floor(n / k.every));
+        if (e.id === "e15" && k.every === 6) on = dk(-215);
+        d.issues.push({ id: "is-" + e.id + "-" + k.id, empId: e.id, item: k.item, qty: k.qty, returnable: k.returnable, issuedOn: on, by: "Priya Sharma" });
+      });
+    });
+    // A manager asked for one more QA engineer
+    d.requisitions.push({ id: "rq1", roleId: "r-qa-engineer", branchId: "b-blr", count: 1, reason: "new", replacesId: "", justification: "Release testing is slipping; the web team needs a second QA.", neededBy: dk(30),
+      empId: "e2", raisedByName: "Asha Menon", status: "pending", createdAt: ago(1) });
+    // Last year's increment for the finance controller
+    d.increments.push({ id: "inc1", empId: "e11", cycle: "Annual increment " + (now.getFullYear() - (now.getMonth() >= 3 ? 0 : 1)), oldCtc: 2000000, newCtc: 2200000, pct: 10, stars: 4,
+      effective: (now.getFullYear() - (now.getMonth() >= 3 ? 0 : 1)) + "-04-01", status: "applied", by: "Priya Sharma", at: ago(250) });
+
     // Pending suggestions across modules
     if (yest) I.suggest({ type: "regularize", module: "attendance", empId: "e8", date: yest, title: "Regularise Farah Ali's missing punch",
       reason: "Punched in on " + HR.docs.fmtDay(yest) + " but no punch-out. Usual exit time is about 6:45 pm. Mark as present?" });
@@ -192,6 +209,7 @@
     I.suggestSchedule(E.findById(d.candidates, "c3"));
     ["c6", "c2", "c1"].forEach(function (id) { I.suggestDecision(E.findById(d.candidates, id)); });
     I.suggestOffer(E.findById(d.candidates, "c5"));
+    I.refreshRequests(); I.refreshKit();
     I.refreshManpower();
     I.refreshPayroll();
 
@@ -210,7 +228,7 @@
       shifts: [{ id: "sh-gen", name: "General", start: "09:30", end: "18:30", graceMin: 15, halfDayHours: 4.5 }], holidays: [], devices: [],
       employees: [], punches: [], leaves: [], payruns: [], letters: [], policies: POLICIES.map(function (p, i) { return { id: "pol" + (i + 1), title: p[0], body: p[1], version: 1, updatedAt: new Date().toISOString(), acks: [] }; }),
       reviews: [], users: [{ id: "u1", name: "You", role: "HR Admin", empId: "" }], currentUser: "u1",
-      templates: JSON.parse(JSON.stringify(HR.docs.LETTERS)), jobs: [], candidates: [], interviews: [], suggestions: [], audit: [] };
+      templates: JSON.parse(JSON.stringify(HR.docs.LETTERS)), jobs: [], candidates: [], interviews: [], suggestions: [], audit: [], requisitions: [], issues: [], increments: [] };
   }
 
   HR.seed = { VERSION: VERSION, build: build, blank: blank, SAMPLE_CVS: SAMPLE_CVS, SAMPLE_PEOPLE: SAMPLE_PEOPLE, SAMPLE_DEVICE: SAMPLE_DEVICE };

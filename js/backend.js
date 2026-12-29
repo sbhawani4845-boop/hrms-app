@@ -12,12 +12,12 @@
   var HR_ROLES = ["HR Manager", "HR Admin"];
   var SENSITIVE = ["ctc", "pan", "uan", "bank", "dob", "address", "aadhaar"];
   var LISTS = ["branches", "functions", "departments", "sections", "roles", "shifts", "holidays", "devices", "employees", "punches", "leaves",
-    "payruns", "letters", "policies", "reviews", "jobs", "candidates", "interviews", "suggestions", "audit"];
+    "payruns", "letters", "policies", "reviews", "jobs", "candidates", "interviews", "suggestions", "audit", "requisitions", "issues", "increments"];
   // what non-HR roles are allowed to save (the database enforces the same rules)
   var WRITABLE = {
-    Manager: ["audit", "punches", "leaves", "acks", "jobs", "candidates", "interviews", "reviews", "employees"],
-    Recruiter: ["audit", "punches", "leaves", "acks", "jobs", "candidates", "interviews"],
-    Employee: ["audit", "punches", "leaves", "acks"]
+    Manager: ["audit", "punches", "leaves", "acks", "candidates", "interviews", "reviews", "employees", "requisitions"],
+    Recruiter: ["audit", "punches", "leaves", "acks", "jobs", "candidates", "interviews", "requisitions"],
+    Employee: ["audit", "punches", "leaves", "acks", "requisitions"]
   };
 
   var sb = null, companyId = null, me = null, snap = {}, timer = null, busy = false, again = false;

@@ -19,16 +19,17 @@
       var raw = null;
       if (m !== "demo") { try { raw = JSON.parse(localStorage.getItem(key)); } catch (e) { raw = null; } }
       data = raw && raw.version === HR.seed.VERSION ? raw : HR.seed.build();
-      if (data.company) { refreshManpower(); refreshPayroll(); detectMissingPunches(); }
+      daily();
       store.save(true);
     },
     // Live mode: data comes from the backend and every save is handed to persistFn
     initWith: function (d, persistFn) {
       mode = "live"; data = d; persist = persistFn;
-      if (data.company) { refreshManpower(); refreshPayroll(); detectMissingPunches(); }
+      ["requisitions", "issues", "increments"].forEach(function (k) { data[k] = data[k] || []; });
+      daily();
       store.save(true);
     },
-    reset: function () { data = HR.seed.build(); store.save(); },
+    reset: function () { data = HR.seed.build(); daily(); store.save(); },
     startFresh: function () { data = HR.seed.blank(); store.save(); },
     get: function () { return data; },
     save: function (silent) {
@@ -94,7 +95,9 @@
     HR.org.manpower(data).forEach(function (m) {
       var pend = data.suggestions.filter(function (s) { return s.type === "requisition" && s.status === "pending" && s.roleId === m.role.id; })[0];
       var dismissed = data.suggestions.some(function (s) { return s.type === "requisition" && s.roleId === m.role.id && s.status === "changed" && s.gap === m.gap; });
-      if (m.gap > 0 && !m.openJobs && !pend && !dismissed) {
+      var asked = (data.requisitions || []).some(function (q) { return q.roleId === m.role.id && q.status === "pending"; });
+      if (pend && asked) resolve(pend, "dismissed");
+      if (m.gap > 0 && !m.openJobs && !pend && !dismissed && !asked) {
         suggest({ type: "requisition", module: "manpower", roleId: m.role.id, gap: m.gap,
           reason: m.filled + " of " + m.approved + " approved positions filled · no open job yet. Open a job with skills and interview panel pre-filled?" });
       }
@@ -135,7 +138,68 @@
       }
     });
   }
-  function after() { refreshManpower(); }
+  function isHRUser() { var r = (user() || {}).role; return r === "HR Manager" || r === "HR Admin"; }
+  // background work only HR may save in the live app (in demo/try anyone can)
+  function canAutomate() { return mode !== "live" || isHRUser(); }
+
+  // Pending hiring requests reach HR's inbox as suggestions
+  function refreshRequests() {
+    (data.requisitions || []).forEach(function (q) {
+      var open = data.suggestions.filter(function (s) { return s.type === "hirereq" && s.reqId === q.id && s.status === "pending"; })[0];
+      if (q.status === "pending" && !open) {
+        var p = reqPlan(q.roleId, q.count, q.replacesId, q.id);
+        suggest({ type: "hirereq", module: "hiring", reqId: q.id, reason: q.count + " × " + roleTitle(q.roleId) + " · " + (q.raisedByName || "") + " · " + (q.replacesId ? "replacement for " + names([q.replacesId]) : "new position") +
+          " · " + (p.beyond ? "⚠ " + p.beyond + " beyond approved plan — approving raises approved positions" : "within approved plan") + (q.justification ? " · “" + q.justification + "”" : "") });
+      }
+      if (q.status !== "pending" && open) resolve(open, "dismissed");
+    });
+  }
+  // How a request fits the approved plan: free seats = approved − filled − openings already being hired − other pending requests
+  function reqPlan(roleId, count, replacesId, exceptId) {
+    var role = find("roles", roleId); if (!role) return { free: 0, beyond: count };
+    var filled = data.employees.filter(function (e) { return e.roleId === roleId && e.status !== "exited"; }).length;
+    var hiring = data.jobs.filter(function (j) { return j.roleId === roleId && j.status !== "closed"; }).reduce(function (s, j) { return s + (Number(j.openings) || 1); }, 0);
+    var others = (data.requisitions || []).filter(function (q) { return q.roleId === roleId && q.status === "pending" && q.id !== exceptId && !q.replacesId; }).reduce(function (s, q) { return s + Number(q.count); }, 0);
+    var free = role.bandwidth.positions - filled - hiring - others;
+    var beyond = replacesId ? 0 : Math.max(0, Number(count) - Math.max(0, free));
+    return { approved: role.bandwidth.positions, filled: filled, hiring: hiring, others: others, free: Math.max(0, free), beyond: beyond };
+  }
+  // One suggestion for all items that are due (joining kit, uniforms every 6 months, …)
+  function refreshKit() {
+    if (!data.company || !HR.pol) return;
+    var due = HR.pol.dueItems(data), open = data.suggestions.filter(function (s) { return s.type === "kit" && s.status === "pending"; })[0];
+    if (!due.length) { if (open) resolve(open, "dismissed"); return; }
+    var people = {}; due.forEach(function (x) { people[x.empId] = 1; });
+    var items = {}; due.forEach(function (x) { items[x.item] = (items[x.item] || 0) + x.qty; });
+    var reason = Object.keys(people).length + " people · " + Object.keys(items).map(function (k) { return items[k] + " × " + k; }).join(", ");
+    if (open) { open.reason = reason; open.count = due.length; }
+    else suggest({ type: "kit", module: "people", count: due.length, reason: reason });
+  }
+  function applyDueIncrements() {
+    var today = HR.att.dkey(new Date());
+    (data.increments || []).forEach(function (x) {
+      if (x.status !== "scheduled" || x.effective > today) return;
+      var e = emp(x.empId); if (!e) return;
+      e.ctc = x.newCtc; x.status = "applied";
+      log("Increment applied", e.name + " · " + HR.docs.lakh(x.oldCtc) + " → " + HR.docs.lakh(x.newCtc) + " from " + x.effective);
+    });
+  }
+  // Everything the system does by itself when the app opens
+  function daily() {
+    if (!data.company) return;
+    ["requisitions", "issues", "increments"].forEach(function (k) { data[k] = data[k] || []; });
+    if (canAutomate() && HR.pol) {
+      var cr = HR.pol.accrue(data);
+      if (cr.length) {
+        var byType = {}; cr.forEach(function (c) { byType[c.type] = (byType[c.type] || 0) + c.days; });
+        var lapsed = cr.reduce(function (s, c) { return s + c.lapsed; }, 0);
+        log("Leave credited", Object.keys(byType).map(function (t) { return t + " +" + Math.round(byType[t] * 100) / 100; }).join(" · ") + " across " + Object.keys(cr.reduce(function (o, c) { o[c.empId] = 1; return o; }, {})).length + " people" + (lapsed ? " · " + lapsed + " day(s) lapsed at year end" : ""));
+      }
+      applyDueIncrements();
+    }
+    refreshManpower(); refreshPayroll(); detectMissingPunches(); refreshRequests(); refreshKit();
+  }
+  function after() { refreshManpower(); refreshRequests(); refreshKit(); }
 
   var service = {
     setUser: function (id) { data.currentUser = id; store.save(); },
@@ -202,6 +266,7 @@
       if (r.ctcMin && r.ctcMax && Number(r.ctcMin) > Number(r.ctcMax)) errs.push("CTC band: minimum is above maximum.");
       var w = (r.kras || []).reduce(function (s, k) { return s + Number(k.weight || 0); }, 0);
       if ((r.kras || []).length && w !== 100) errs.push("KRA weights add up to " + w + "%. They must total 100%.");
+      r.kit = (r.kit || []).filter(function (k) { return String(k.item || "").trim(); }).map(function (k) { return { id: k.id || uid("kit"), item: k.item.trim(), qty: Math.max(1, Number(k.qty) || 1), every: Number(k.every) || 0, returnable: !!k.returnable }; });
       data.roles.forEach(function (o) { if (o.id !== r.id && o.title.toLowerCase() === String(r.title).trim().toLowerCase()) errs.push("A role called " + o.title + " already exists."); });
       if (errs.length) return { ok: false, errors: errs };
       if (r.id) Object.assign(find("roles", r.id), r); else { r.id = uid("r"); data.roles.push(r); }
@@ -213,12 +278,17 @@
     saveEmployee: function (e) {
       e.phone = E.normPhone(e.phone); e.pan = String(e.pan || "").toUpperCase(); e.ctc = e.ctc === "" ? 0 : Number(e.ctc);
       if (e.bank) e.bank.ifsc = String(e.bank.ifsc || "").toUpperCase();
+      if (!e.id && data.company && data.company.peopleLocked && !e.fromCandidate)
+        return { ok: false, locked: true, errors: ["New people join through Hiring now: raise a hiring request, and they become employees when their offer is accepted. (HR can allow direct adding again in Organization › Settings.)"] };
       var errs = HR.org.validateEmployee(e, data);
       if (errs.length) return { ok: false, errors: errs };
-      if (e.id) { var cur = emp(e.id); Object.assign(cur, e); log("Edited employee", cur.code + " " + cur.name); store.save(); return { ok: true, employee: cur }; }
+      if (e.id) {
+        var cur = emp(e.id), oldCtc = cur.ctc; Object.assign(cur, e);
+        log("Edited employee", cur.code + " " + cur.name + (oldCtc !== cur.ctc && oldCtc != null ? " · CTC " + HR.docs.lakh(oldCtc) + " → " + HR.docs.lakh(cur.ctc) : "")); store.save(); return { ok: true, employee: cur };
+      }
       e.id = uid("e"); e.code = e.code || HR.org.nextCode(data.company, data.employees, find("branches", e.branchId), e.doj);
-      e.status = e.status || "active"; e.shiftId = e.shiftId || (data.shifts[0] && data.shifts[0].id); e.leave = e.leave || { CL: 12, SL: 12, EL: 0 };
-      e.deviceId = e.deviceId || String(100 + data.employees.length + 1);
+      e.status = e.status || "active"; e.shiftId = e.shiftId || (data.shifts[0] && data.shifts[0].id); e.leave = e.leave || (HR.pol ? HR.pol.openingLeave(data.company, e.doj) : { CL: 0, SL: 0, EL: 0 });
+      e.deviceId = e.deviceId || String(data.employees.reduce(function (m, o) { var n = parseInt(o.deviceId, 10); return isNaN(n) ? m : Math.max(m, n); }, 100) + 1);
       data.employees.push(e);
       log("Created employee", e.code + " " + e.name + " · " + roleTitle(e.roleId));
       after(); store.save();
@@ -240,8 +310,129 @@
       var reports = data.employees.filter(function (x) { return x.managerId === id && x.status !== "exited"; });
       if (reports.length) return { ok: false, errors: [e.name + " still has " + reports.length + " direct report(s). Assign them a new manager first."] };
       e.status = "exited"; e.lwd = lwd; e.exitReason = reason || "";
-      log("Employee exit", e.code + " " + e.name + " · last day " + lwd);
-      after(); store.save(); return { ok: true };
+      var back = HR.pol ? HR.pol.toReturn(data, id) : [];
+      log("Employee exit", e.code + " " + e.name + " · last day " + lwd + (back.length ? " · to collect: " + back.map(function (x) { return x.item; }).join(", ") : ""));
+      after(); store.save(); return { ok: true, toReturn: back };
+    },
+    lockPeople: function (locked) {
+      data.company.peopleLocked = !!locked;
+      log(locked ? "Direct adding closed" : "Direct adding opened", locked ? "New people now join only through approved hiring requests" : "HR can add employees directly (for loading existing staff)");
+      store.save(); return { ok: true };
+    },
+
+    /* ===== hiring requests ===== */
+    reqPlan: function (roleId, count, replacesId) { return reqPlan(roleId, Number(count) || 0, replacesId); },
+    raiseRequisition: function (q) {
+      var errs = [], me = service.me();
+      if (!q.roleId) errs.push("Pick the role you need.");
+      if (!(Number(q.count) >= 1)) errs.push("How many people? At least 1.");
+      if (!q.branchId) errs.push("Pick the branch.");
+      if (q.reason === "replacement" && !q.replacesId) errs.push("Pick who is being replaced.");
+      if (!String(q.justification || "").trim()) errs.push("Add a line on why this hire is needed.");
+      if (!me && mode === "live") errs.push("Your account isn't linked to an employee record yet; ask HR to link it.");
+      if (errs.length) return { ok: false, errors: errs };
+      var p = reqPlan(q.roleId, Number(q.count), q.replacesId);
+      var r = { id: uid("rq"), roleId: q.roleId, branchId: q.branchId, count: Number(q.count), reason: q.reason || "new", replacesId: q.replacesId || "", justification: q.justification.trim(),
+        neededBy: q.neededBy || "", empId: me ? me.id : "", raisedByName: me ? me.name : user().name, status: "pending", createdAt: nowIso(), beyondAtRaise: p.beyond };
+      data.requisitions.push(r);
+      log("Hiring request raised", r.count + " × " + roleTitle(r.roleId) + " · by " + r.raisedByName + (p.beyond ? " · " + p.beyond + " beyond plan" : " · within plan"));
+      refreshRequests(); store.save(); return { ok: true, requisition: r, plan: p };
+    },
+    decideRequisition: function (id, approve, note) {
+      var q = find("requisitions", id); if (!q || q.status !== "pending") return { ok: false, errors: ["This request was already decided."] };
+      if (!approve) {
+        if (!String(note || "").trim()) return { ok: false, errors: ["Add a reason; the person who asked will see it."] };
+        q.status = "rejected"; q.note = note.trim(); q.decidedBy = user().name; q.decidedAt = nowIso();
+        log("Hiring request rejected", q.count + " × " + roleTitle(q.roleId) + " · " + q.note); refreshRequests(); store.save(); return { ok: true };
+      }
+      var p = reqPlan(q.roleId, q.count, q.replacesId, q.id), role = find("roles", q.roleId), br = find("branches", q.branchId) || data.branches[0];
+      if (!role) return { ok: false, errors: ["That role no longer exists."] };
+      if (p.beyond) role.bandwidth.positions += p.beyond;
+      // add to an open job for the same role and city, or open a new one
+      var j = data.jobs.filter(function (x) { return x.roleId === q.roleId && x.status !== "closed" && String(x.location).toLowerCase() === String(br ? br.city : "").toLowerCase(); })[0];
+      if (j) { j.openings = (Number(j.openings) || 1) + q.count; log("Job openings added", j.title + " · " + j.location + " · now " + j.openings); }
+      else {
+        var nj = service.jobFromRole(q.roleId); nj.branchId = br ? br.id : nj.branchId; nj.location = br ? br.city : nj.location; nj.openings = q.count; nj.requisitionId = q.id;
+        var requester = emp(q.empId); if (requester && nj.panel.indexOf(requester.id) === -1 && requester.availability) nj.panel.unshift(requester.id);
+        if (!nj.panel.length) { var hr = data.employees.filter(function (e) { return e.status === "active" && /hr|recruit/i.test(roleTitle(e.roleId)); })[0] || requester; if (hr) nj.panel.push(hr.id); }
+        var r = service.saveJob(nj); if (!r.ok) { if (p.beyond) role.bandwidth.positions -= p.beyond; return { ok: false, errors: r.errors, openJob: nj }; }
+        j = r.job;
+      }
+      if (p.beyond) log("Approved positions raised", role.title + " → " + role.bandwidth.positions + " (hiring request)");
+      q.status = "approved"; q.jobId = j.id; q.note = note || ""; q.decidedBy = user().name; q.decidedAt = nowIso();
+      log("Hiring request approved", q.count + " × " + role.title + " · job " + j.title + " (" + j.location + ")" + (p.beyond ? " · plan raised by " + p.beyond : ""));
+      after(); store.save(); return { ok: true, job: j };
+    },
+
+    /* ===== items issued ===== */
+    issueItems: function (list, on) {
+      var day = on || HR.att.dkey(new Date()), n = 0;
+      (list || []).forEach(function (x) {
+        if (!x.empId || !x.item) return;
+        data.issues.push({ id: uid("is"), empId: x.empId, item: x.item, qty: Number(x.qty) || 1, returnable: !!x.returnable, issuedOn: day, by: user().name }); n++;
+      });
+      if (!n) return { ok: false, errors: ["Nothing to issue."] };
+      log("Items issued", n + " item line(s) · " + Object.keys(list.reduce(function (o, x) { o[x.empId] = 1; return o; }, {})).length + " people");
+      closeSuggestions(function (s) { return s.type === "kit"; }, "approved"); refreshKit(); store.save(); return { ok: true, count: n };
+    },
+    returnItem: function (issueId) {
+      var x = find("issues", issueId); if (!x) return { ok: false };
+      x.returnedOn = HR.att.dkey(new Date()); log("Item returned", (emp(x.empId) || {}).name + " · " + x.item); store.save(); return { ok: true };
+    },
+
+    /* ===== leave rules ===== */
+    saveLeaveRules: function (rules, updatePolicy) {
+      var errs = [];
+      Object.keys(rules).forEach(function (t) {
+        var r = rules[t];
+        if (!(r.perYear >= 0 && r.perYear <= 60)) errs.push(HR.att.LEAVE_TYPES[t] + ": days per year must be between 0 and 60.");
+        if (!(r.carry >= 0)) errs.push(HR.att.LEAVE_TYPES[t] + ": carry forward can't be negative.");
+        if (!HR.pol.CREDIT[r.credit]) errs.push(HR.att.LEAVE_TYPES[t] + ": pick when it is credited.");
+      });
+      if (errs.length) return { ok: false, errors: errs };
+      var old = HR.pol.leaveRules(data.company);
+      data.company.leaveRules = rules;
+      // a change in credit frequency restarts the schedule from the current period
+      data.employees.forEach(function (e) { if (e.leave && e.leave._cr) Object.keys(rules).forEach(function (t) { if (old[t].credit !== rules[t].credit) e.leave._cr[t] = HR.pol.periodOf(new Date(), rules[t].credit); }); });
+      var msg = Object.keys(rules).map(function (t) { return t + " " + rules[t].perYear + "/yr " + rules[t].credit + (rules[t].carry ? ", carry " + rules[t].carry : ""); }).join(" · ");
+      if (updatePolicy) {
+        var p = data.policies.filter(function (x) { return /leave/i.test(x.title); })[0], text = HR.pol.leavePolicyText(data.company);
+        if (p && p.body !== text) { p.body = text; p.version++; p.acks = []; p.updatedAt = nowIso(); msg += " · Leave policy updated to v" + p.version; }
+        else if (!p) data.policies.push({ id: uid("pol"), title: "Leave policy", body: text, version: 1, acks: [], updatedAt: nowIso() });
+      }
+      log("Edited leave rules", msg); store.save(); return { ok: true };
+    },
+    adjustLeave: function (empId, type, days, note) {
+      var e = emp(empId); if (!e) return { ok: false };
+      if (!String(note || "").trim()) return { ok: false, errors: ["Add a reason for the adjustment."] };
+      e.leave[type] = Math.round(((e.leave[type] || 0) + Number(days)) * 100) / 100;
+      log("Leave adjusted", e.name + " · " + type + " " + (days > 0 ? "+" : "") + days + " · " + note); store.save(); return { ok: true };
+    },
+
+    /* ===== increments ===== */
+    // lines: [{empId, newCtc, pct, stars}] · one letter each · applied now or on the effective date
+    applyIncrements: function (lines, effective, cycle) {
+      var errs = [], today = HR.att.dkey(new Date());
+      if (!effective) errs.push("Pick the effective date.");
+      lines = (lines || []).filter(function (l) { return Number(l.newCtc) > 0 && Number(l.newCtc) !== Number((emp(l.empId) || {}).ctc); });
+      if (!lines.length) errs.push("No changes to apply.");
+      lines.forEach(function (l) { if (Number(l.newCtc) < Number(emp(l.empId).ctc)) errs.push(emp(l.empId).name + ": new CTC is lower than current. Use Edit employee for a salary cut."); });
+      if (errs.length) return { ok: false, errors: errs };
+      var total = 0;
+      lines.forEach(function (l) {
+        var e = emp(l.empId), old = e.ctc, nc = Math.round(Number(l.newCtc)), applied = effective <= today;
+        var rec = { id: uid("inc"), empId: e.id, cycle: cycle || "Increment", oldCtc: old, newCtc: nc, pct: Math.round((nc - old) / old * 1000) / 10, stars: l.stars || null, effective: effective, status: applied ? "applied" : "scheduled", by: user().name, at: nowIso() };
+        data.increments.push(rec); total += nc - old;
+        var v = HR.docs.varsForEmployee(e, data, { oldCtc: HR.docs.inr(old), ctc: HR.docs.inr(nc), ctcWords: HR.docs.inWords(nc), effective: HR.docs.fmtDay(effective) });
+        var txt = l.text || HR.docs.render(data.templates.increment.body, v).text;
+        data.letters.unshift({ id: uid("lt"), type: "increment", empId: e.id, title: "Increment letter — " + e.name, text: txt, status: "issued", createdAt: nowIso(), by: user().name });
+        if (applied) e.ctc = nc;
+      });
+      log("Increments approved", (cycle || "Increment") + " · " + lines.length + " people · +" + HR.docs.lakh(total) + " a year · effective " + effective + " · letters issued");
+      store.save(); return { ok: true, count: lines.length, total: total };
+    },
+    saveIncrementRules: function (r) {
+      data.company.increment = r; log("Edited increment rules", [5, 4, 3, 2, 1].map(function (s) { return s + "★ " + r.matrix[s] + "%"; }).join(" · ") + " · min " + r.minMonths + " months"); store.save(); return { ok: true };
     },
 
     /* ===== hiring ===== */
@@ -385,6 +576,8 @@
       if (errs.length) return { ok: false, errors: errs };
       l.id = uid("lv"); l.status = "pending"; l.createdAt = nowIso(); data.leaves.push(l);
       var e = emp(l.empId), bal = l.type === "LWP" ? "" : " · balance " + ((e.leave || {})[l.type] || 0) + " " + l.type;
+      var rule = HR.pol && HR.pol.leaveRules(data.company)[l.type], ahead = Math.round((HR.att.parseKey(l.from) - HR.att.parseKey(HR.att.dkey(new Date()))) / 86400000);
+      if (rule && rule.notice && ahead < rule.notice) bal += " · ⚠ applied " + Math.max(0, ahead) + " day(s) ahead; rules ask " + rule.notice;
       var clash = data.leaves.filter(function (o) { var oe = emp(o.empId); return o.id !== l.id && o.status === "approved" && oe && oe.managerId === e.managerId && o.from <= l.to && o.to >= l.from; });
       suggest({ type: "leave", module: "attendance", leaveId: l.id, empId: l.empId, title: "Approve " + e.name + "'s " + HR.att.LEAVE_TYPES[l.type].toLowerCase(),
         reason: l.days + " day(s) · " + HR.docs.fmtDay(l.from) + (l.to !== l.from ? " to " + HR.docs.fmtDay(l.to) : "") + bal + (clash.length ? " · ⚠ " + clash.length + " teammate(s) also off" : " · no clash with team leave") });
@@ -511,6 +704,12 @@
           r = service.regularize(s.empId, s.date); return { ok: true, msg: "Marked present" };
         case "leave":
           r = service.decideLeave(s.leaveId, true); return r.ok ? { ok: true, msg: "Leave approved" } : r;
+        case "hirereq":
+          r = service.decideRequisition(s.reqId, true);
+          return r.ok ? { ok: true, msg: "Request approved · job open: " + r.job.title + " (" + r.job.location + ")" } : r;
+        case "kit":
+          var due = HR.pol.dueItems(data);
+          r = service.issueItems(due); return r.ok ? { ok: true, msg: r.count + " item line(s) issued" } : r;
         case "payroll":
           var run = service.computeRun(s.year, s.mon);
           r = service.approveRun(run); return r.ok ? { ok: true, msg: "Payroll approved · net " + HR.docs.inr(r.totals.net) } : Object.assign(r, { goto: "payroll" });
@@ -538,5 +737,5 @@
   HR.store = store;
   HR.service = service;
   HR._internal = { suggest: suggest, suggestDecision: suggestDecision, suggestSchedule: suggestSchedule, suggestOffer: suggestOffer, suggestOnboard: suggestOnboard,
-    refreshManpower: refreshManpower, refreshPayroll: refreshPayroll, setData: function (d) { data = d; }, uid: uid, names: names };
+    refreshManpower: refreshManpower, refreshPayroll: refreshPayroll, refreshRequests: refreshRequests, refreshKit: refreshKit, setData: function (d) { data = d; }, uid: uid, names: names };
 })(window.HR = window.HR || {});

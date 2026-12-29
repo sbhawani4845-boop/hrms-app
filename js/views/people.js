@@ -116,23 +116,27 @@
     var s = HR.pay.structure(e.ctc, b && b.city);
     var rev = d.reviews.filter(function (x) { return x.empId === id && x.period === HR.docs.quarterOf(); })[0];
     var sc = HR.docs.scorecard(r, rev ? rev.actuals : {});
-    var letters = d.letters.filter(function (l) { return l.empId === id || (e.fromCandidate && l.candidateId === e.fromCandidate); });
+    var letters = d.letters.filter(function (l) { return l.empId === id || (e.fromCandidate && l.candidateId === e.fromCandidate); }), hr = isHR();
+    var items = d.issues.filter(function (x) { return x.empId === id && (!x.returnable || !x.returnedOn); }), incs = d.increments.filter(function (x) { return x.empId === id; }).sort(function (a, b) { return a.effective < b.effective ? 1 : -1; });
     var strip = att.days.map(function (x) { return '<i class="d d-' + x.code + '" title="' + x.key + ": " + (HR.att.CODES[x.code] || "") + '"></i>'; }).join("");
     var html = '<div class="prof-head">' + h.avatar(e.name) + '<div><h3>' + esc(e.name) + '</h3><span class="muted">' + esc(e.code) + " · " + esc(r ? r.title : "") + " · " + esc(b ? b.name : "") + "</span>" +
       (e.status === "exited" ? ' <span class="badge b-reject">Exited ' + esc(e.lwd || "") + "</span>" : "") + "</div></div>" +
       '<div class="prof-grid"><section><h4>Job</h4>' +
       row("Department", p.text) + row("Reports to", m ? m.name : "—") + row("Team", reports.length ? reports.length + " direct report(s)" : "—") + row("Joined", h.fmtShort(e.doj)) +
       row("Contact", (e.email || "") + (e.phone ? " · " + e.phone : "")) + row("Machine ID", e.deviceId || "—") + "</section>" +
-      "<section><h4>Pay</h4>" + row("Annual CTC", h.inr(e.ctc)) + row("Monthly gross", h.inr(s.gross)) + row("Basic / HRA", h.inr(s.basic) + " / " + h.inr(s.hra)) +
-      row("PAN / UAN", (e.pan || '<span class="bad">missing</span>') + " / " + (e.uan || "—"), true) + row("Bank", e.bank && e.bank.acc ? "••••" + e.bank.acc.slice(-4) + " · " + e.bank.ifsc : '<span class="bad">missing</span>', true) + "</section>" +
+      (!hr ? "" : "<section><h4>Pay</h4>" + row("Annual CTC", h.inr(e.ctc)) + row("Monthly gross", h.inr(s.gross)) + row("Basic / HRA", h.inr(s.basic) + " / " + h.inr(s.hra)) +
+      row("PAN / UAN", (e.pan || '<span class="bad">missing</span>') + " / " + (e.uan || "—"), true) + row("Bank", e.bank && e.bank.acc ? "••••" + e.bank.acc.slice(-4) + " · " + e.bank.ifsc : '<span class="bad">missing</span>', true) +
+        row("Increments", incs.length ? incs.map(function (x) { return h.lakh(x.oldCtc) + " → " + h.lakh(x.newCtc) + " (" + x.pct + "%) " + (x.status === "scheduled" ? "from " : "") + h.fmtShort(x.effective); }).join("<br>") : "—", true) + "</section>") +
       "<section><h4>Attendance — this month</h4><div class=\"strip\">" + strip + '</div><p class="small">' + att.present + " present · " + att.late + " late · " + att.absent + " absent · " + att.leave + " leave" + (att.missing ? " · " + att.missing + " missing punch" : "") + "</p>" +
-      '<p class="small">Leave balance: CL ' + (e.leave.CL || 0) + " · SL " + (e.leave.SL || 0) + " · EL " + (e.leave.EL || 0) + "</p></section>" +
+      '<p class="small">Leave balance: CL ' + (e.leave.CL || 0) + " · SL " + (e.leave.SL || 0) + " · EL " + (e.leave.EL || 0) + "</p>" +
+      (items.length ? '<p class="small">Items with them: ' + items.map(function (x) { return esc(x.item) + (x.qty > 1 ? " ×" + x.qty : "") + (x.returnable ? " ↩" : ""); }).join(", ") + "</p>" : "") + "</section>" +
       "<section><h4>Performance — " + HR.docs.quarterOf() + "</h4>" + (sc.overall != null ? '<p><b class="big">' + sc.overall + "</b> " + h.stars(sc.rating.stars) + ' <span class="small muted">' + sc.rating.label + "</span></p>" : '<p class="muted small">No KPI data yet.</p>') +
       '<p class="small muted">' + (r ? r.kras.map(function (k) { return esc(k.title) + " " + k.weight + "%"; }).join(" · ") : "") + "</p></section></div>" +
       (letters.length ? "<h4>Letters</h4><ul class=\"plain\">" + letters.map(function (l) { return '<li><button class="link" data-letter="' + l.id + '">' + esc(l.title) + '</button> <span class="muted small">' + h.fmtShort(l.createdAt) + "</span></li>"; }).join("") + "</ul>" : "") +
-      '<div class="form-actions">' + (e.status !== "exited" ? '<button class="btn btn-ghost danger-text" id="pExit">Exit employee</button>' : "") +
-      '<button class="btn btn-ghost" id="pLetter">Generate letter</button><button class="btn btn-primary" id="pEdit">Edit</button></div>';
+      (hr ? '<div class="form-actions">' + (e.status !== "exited" ? '<button class="btn btn-ghost danger-text" id="pExit">Exit employee</button>' : "") +
+      '<button class="btn btn-ghost" id="pLetter">Generate letter</button><button class="btn btn-primary" id="pEdit">Edit</button></div>' : '<div class="form-actions"><button class="btn btn-primary" data-close>Close</button></div>');
     h.openModal(e.name, html, function (bx) {
+      if (!hr) return;
       $("#pEdit", bx).addEventListener("click", function () { employeeForm(id); });
       $("#pLetter", bx).addEventListener("click", function () { if (HR.docsUI) HR.docsUI.letterForm({ empId: id, type: e.status === "exited" ? "experience" : "increment" }); });
       var ex = $("#pExit", bx); if (ex) ex.addEventListener("click", function () { exitForm(id); });
@@ -142,8 +146,9 @@
   function row(k, v, raw) { return '<div class="detail-row"><span>' + k + "</span><b>" + (raw ? v : esc(v)) + "</b></div>"; }
 
   function exitForm(id) {
-    var e = h.emp(id), d = new Date(); d.setDate(d.getDate() + 30);
+    var e = h.emp(id), d = new Date(), back = HR.pol.toReturn(h.D(), id); d.setDate(d.getDate() + 30);
     h.openModal("Exit " + e.name, '<form id="xf">' + h.field("lwd", "Last working day *", HR.att.dkey(d), "date") + h.select("reason", "Reason", ["Resignation", "Retirement", "Termination", "End of contract"], "Resignation") +
+      (back.length ? '<div class="warn">To collect before the last day: ' + back.map(function (x) { return "<b>" + esc(x.item) + "</b>" + (x.qty > 1 ? " ×" + x.qty : ""); }).join(", ") + ". Mark them returned in People › Items issued.</div>" : "") +
       '<p class="hint">After saving, generate the relieving and experience letters from Letters & policies.</p><div id="xfErr"></div><div class="form-actions"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger">Confirm exit</button></div></form>', function (b) {
       $("#xf", b).addEventListener("submit", function (ev) {
         ev.preventDefault(); var f = ev.target.elements;
@@ -161,19 +166,79 @@
     var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "employees.csv"; a.click();
   }
 
+  function isHR() { var r = (S.user() || {}).role; return r === "HR Manager" || r === "HR Admin"; }
+
+  /* ---------- items issued ---------- */
+  var iq = { text: "" };
+  function viewItems() {
+    var d = h.D(), due = HR.pol.dueItems(d), noKit = d.roles.filter(function (r) { return !(r.kit || []).length; });
+    var gone = d.employees.filter(function (e) { return e.status === "exited" && HR.pol.toReturn(d, e.id).length; });
+    var reg = d.issues.slice().sort(function (a, b) { return a.issuedOn < b.issuedOn ? 1 : -1; }).filter(function (x) {
+      var e = h.emp(x.empId); return !iq.text || ((e ? e.name + " " + e.code : "") + " " + x.item).toLowerCase().indexOf(iq.text.toLowerCase()) > -1;
+    });
+    function nextDue(x) { var e = h.emp(x.empId), r = e && h.role(e.roleId), k = r && (r.kit || []).filter(function (y) { return y.item === x.item; })[0]; return k && k.every ? HR.pol.addMonths(x.issuedOn, k.every) : ""; }
+    return '<p class="muted">Each role lists what it gets and how often (Organization › Roles). The system works out who is due: joining kits, re-issues, and what to collect when someone leaves.</p>' +
+      (noKit.length ? '<div class="card info-card small">' + noKit.length + " role(s) have no items set: " + noKit.slice(0, 6).map(function (r) { return esc(r.title); }).join(", ") + (noKit.length > 6 ? "…" : "") +
+        ' <button class="btn btn-ghost btn-sm" id="kitFill">Fill suggested items</button></div>' : "") +
+      (gone.length ? '<div class="warn card">⚠ To collect from people who left: ' + gone.map(function (e) { return "<b>" + esc(e.name) + "</b> (" + HR.pol.toReturn(d, e.id).map(function (x) { return esc(x.item); }).join(", ") + ")"; }).join(" · ") + "</div>" : "") +
+      '<h3 class="sub">Due now (' + due.length + ')</h3>' +
+      (due.length ? '<div class="card table-wrap"><table><thead><tr><th><input type="checkbox" id="dueAll" checked aria-label="Select all"></th><th>Employee</th><th>Item</th><th>Qty</th><th>Why</th></tr></thead><tbody>' +
+        due.map(function (x, i) { var e = h.emp(x.empId); return '<tr><td><input type="checkbox" data-due="' + i + '" checked aria-label="Issue"></td><td>' + h.empLine(e) + "</td><td>" + esc(x.item) + "</td><td>" + x.qty + '</td><td class="small muted">' + (x.last ? HR.pol.everyLabel(x.every) + " · last " + h.fmtShort(x.last) : "Joining kit · joined " + h.fmtShort(e.doj)) + "</td></tr>"; }).join("") +
+        '</tbody></table></div><div class="form-actions"><button class="btn btn-primary" id="issueDue">Issue selected</button></div>' : h.empty("Nothing due.", "Joining kits and re-issues appear here on their due date.")) +
+      '<h3 class="sub">Register</h3><div class="toolbar"><input id="iSearch" type="search" placeholder="Search person or item…" value="' + esc(iq.text) + '"><button class="btn btn-ghost btn-sm" id="issueOne">+ Issue an item</button></div>' +
+      '<div class="card table-wrap"><table><thead><tr><th>Employee</th><th>Item</th><th>Qty</th><th>Issued</th><th>Next due</th><th>Returnable</th></tr></thead><tbody>' +
+      (reg.length ? reg.slice(0, 200).map(function (x) {
+        var e = h.emp(x.empId), nd = nextDue(x);
+        return "<tr><td>" + h.empLine(e) + "</td><td>" + esc(x.item) + "</td><td>" + x.qty + '</td><td class="small nowrap">' + h.fmtShort(x.issuedOn) + '</td><td class="small nowrap">' + (nd ? h.fmtShort(nd) : "—") + '</td><td class="small">' +
+          (!x.returnable ? "—" : x.returnedOn ? "returned " + h.fmtShort(x.returnedOn) : '<button class="link small" data-ret="' + x.id + '">Mark returned</button>' + (e && e.status === "exited" ? ' <span class="bad">· left</span>' : "")) + "</td></tr>";
+      }).join("") : '<tr><td colspan="6" class="muted">Nothing issued yet.</td></tr>') + "</tbody></table></div>";
+  }
+  function issueOneForm() {
+    var d = h.D();
+    h.openModal("Issue an item", '<form id="io"><div class="grid2">' + h.select("empId", "Employee *", [["", "Select…"]].concat(d.employees.filter(function (e) { return e.status === "active"; }).map(function (e) { return [e.id, e.name + " · " + e.code]; })), "") +
+      h.field("item", "Item *", "", "text", ' list="itemList"') + h.field("qty", "Quantity", 1, "number") + h.field("on", "Issued on", HR.att.dkey(new Date()), "date") + "</div>" +
+      '<label class="toggle"><input type="checkbox" name="ret"> Returnable (collect at exit)</label><datalist id="itemList">' + Object.keys(d.roles.reduce(function (o, r) { (r.kit || []).forEach(function (k) { o[k.item] = 1; }); return o; }, {})).map(function (k) { return "<option>" + esc(k) + "</option>"; }).join("") + "</datalist>" +
+      '<div id="ioErr"></div><div class="form-actions"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Issue</button></div></form>', function (b) {
+      var f = $("#io", b).elements;
+      f.empId.addEventListener("change", function () { var e = h.emp(f.empId.value), r = e && h.role(e.roleId); if (r && r.kit && r.kit[0] && !f.item.value) { f.item.value = r.kit[0].item; f.qty.value = r.kit[0].qty; f.ret.checked = r.kit[0].returnable; } });
+      f.item.addEventListener("change", function () { var e = h.emp(f.empId.value), r = e && h.role(e.roleId), k = r && (r.kit || []).filter(function (x) { return x.item.toLowerCase() === f.item.value.trim().toLowerCase(); })[0]; if (k) { f.qty.value = k.qty; f.ret.checked = k.returnable; } });
+      $("#io", b).addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        if (!f.empId.value || !f.item.value.trim()) { $("#ioErr", b).innerHTML = h.errorBox(["Pick the employee and the item."]); return; }
+        S.issueItems([{ empId: f.empId.value, item: f.item.value.trim(), qty: f.qty.value, returnable: f.ret.checked }], f.on.value); h.closeModal(); h.toast("Issued", "ok");
+      });
+    });
+  }
+
   HR.views.people = {
     render: function () {
-      var d = h.D();
+      var d = h.D(), hr = isHR(), locked = d.company.peopleLocked, t = hr ? h.sub("people", "dir") : "dir";
       return '<div class="view-head"><div><h2>People</h2><p class="muted">' + d.employees.filter(function (e) { return e.status === "active"; }).length + " active employees. Codes, managers and salary splits are filled in for you.</p></div>" +
-        '<div class="btn-row"><button class="btn btn-ghost btn-sm" id="bulkAdd">Bulk add</button><button class="btn btn-primary btn-sm" id="addEmp">+ Employee</button></div></div>' + viewDirectory();
+        '<div class="btn-row">' + (hr && !locked ? '<button class="btn btn-ghost btn-sm" id="bulkAdd">Bulk add</button><button class="btn btn-primary btn-sm" id="addEmp">+ Employee</button>' : '<button class="btn btn-primary btn-sm" id="reqHire">Request a hire</button>') + "</div></div>" +
+        (hr && !locked ? '<div class="card info-card small">📥 <b>Loading your existing team.</b> Add people directly or in bulk. When everyone is in, <button class="link" id="lockNow">close direct adding</button>: from then on, new people join only through an approved hiring request → job → offer → onboarding.</div>' : "") +
+        (hr ? h.tabs("people", [["dir", "Directory"], ["items", "Items issued"]], t) : "") + (t === "items" ? viewItems() : viewDirectory());
     },
     mount: function (el) {
-      $("#addEmp", el).addEventListener("click", function () { employeeForm(); });
-      $("#bulkAdd", el).addEventListener("click", bulkForm);
-      $("#pExport", el).addEventListener("click", exportCsv);
-      $("#pSearch", el).addEventListener("input", function (e) { q.text = e.target.value; var pos = e.target.selectionStart; HR.ui.render(); var s = $("#pSearch"); s.focus(); s.setSelectionRange(pos, pos); });
-      ["pBranch", "pDept", "pStatus"].forEach(function (id) { $("#" + id, el).addEventListener("change", function (e) { q[{ pBranch: "branch", pDept: "dept", pStatus: "status" }[id]] = e.target.value; HR.ui.render(); }); });
-      el.addEventListener("click", function (e) { var r = e.target.closest("[data-emp]"); if (r) profile(r.dataset.emp); });
+      var on = function (id, fn) { var x = $("#" + id, el); if (x) x.addEventListener("click", fn); };
+      on("addEmp", function () { employeeForm(); });
+      on("bulkAdd", bulkForm);
+      on("reqHire", function () { if (HR.hiringUI) HR.hiringUI.requestForm(); });
+      on("lockNow", function () { h.confirm("Close direct adding?", "New people will join only through approved hiring requests. HR can reopen it in Organization › Settings.", "Close it", function () { S.lockPeople(true); h.toast("Done · new people now come through hiring requests", "ok"); }); });
+      on("pExport", exportCsv);
+      on("kitFill", function () { var n = 0; h.D().roles.forEach(function (r) { if (!(r.kit || []).length) { var x = S.saveRole(Object.assign({}, r, { kit: HR.pol.guessKit(r.title) })); if (x.ok) n++; } }); h.toast("Suggested items set for " + n + " role(s) · edit in Organization › Roles", "ok"); });
+      on("issueOne", issueOneForm);
+      on("issueDue", function () {
+        var due = HR.pol.dueItems(h.D()), pick = Array.prototype.slice.call(el.querySelectorAll("[data-due]")).filter(function (c) { return c.checked; }).map(function (c) { return due[+c.dataset.due]; });
+        var r = S.issueItems(pick); h.toast(r.ok ? r.count + " item line(s) issued" : r.errors[0], r.ok ? "ok" : "");
+      });
+      var all = $("#dueAll", el); if (all) all.addEventListener("change", function () { el.querySelectorAll("[data-due]").forEach(function (c) { c.checked = all.checked; }); });
+      var is = $("#iSearch", el); if (is) is.addEventListener("input", function (e) { iq.text = e.target.value; var pos = e.target.selectionStart; HR.ui.render(); var s = $("#iSearch"); s.focus(); s.setSelectionRange(pos, pos); });
+      var ps = $("#pSearch", el); if (ps) ps.addEventListener("input", function (e) { q.text = e.target.value; var pos = e.target.selectionStart; HR.ui.render(); var s = $("#pSearch"); s.focus(); s.setSelectionRange(pos, pos); });
+      ["pBranch", "pDept", "pStatus"].forEach(function (id) { var x = $("#" + id, el); if (x) x.addEventListener("change", function (e) { q[{ pBranch: "branch", pDept: "dept", pStatus: "status" }[id]] = e.target.value; HR.ui.render(); }); });
+      el.addEventListener("click", function (e) {
+        var rt = e.target.closest("[data-ret]"); if (rt) { S.returnItem(rt.dataset.ret); h.toast("Marked returned", "ok"); return; }
+        var r = e.target.closest("[data-emp]"); if (r) profile(r.dataset.emp);
+      });
       el.addEventListener("keydown", function (e) { var r = e.target.closest("[data-emp]"); if (r && e.key === "Enter") profile(r.dataset.emp); });
     }
   };
@@ -218,6 +283,12 @@
         $("#rqJob", b).addEventListener("click", function () { HR.hiringUI.jobForm(null, S.jobFromRole(s.roleId)); });
       });
     }
+  };
+
+  HR.sgTypes.kit = {
+    label: "Items", cls: "b-short",
+    title: function (s) { return "Issue items that are due (" + s.count + ")"; },
+    change: function () { HR.ui.go("people", "items"); }
   };
 
   HR.people = { profile: profile, employeeForm: employeeForm };

@@ -44,10 +44,16 @@
       $("#lf2", b).addEventListener("submit", function (ev) {
         ev.preventDefault(); var e = h.emp(f.empId.value);
         if (!e) { $("#lfErr2", b).innerHTML = h.errorBox(["Pick the employee."]); return; }
+        if (f.type.value === "increment") {
+          // recorded as an increment: letter + salary change now or on the effective date
+          if (/\[\w+\]/.test(f.text.value)) { $("#lfErr2", b).innerHTML = h.errorBox(["Fill the highlighted [fields] before issuing."]); return; }
+          var x = S.applyIncrements([{ empId: e.id, newCtc: Number(f.newCtc.value), text: f.text.value }], f.effective.value, "Individual increment");
+          if (!x.ok) { $("#lfErr2", b).innerHTML = h.errorBox(x.errors); return; }
+          h.closeModal(); h.toast("Increment letter issued · " + (f.effective.value <= HR.att.dkey(new Date()) ? "CTC updated" : "CTC changes on " + HR.docs.fmtDay(f.effective.value)), "ok"); viewLetter(h.D().letters[0].id); return;
+        }
         var r = S.issueLetter({ type: f.type.value, empId: e.id, title: d.templates[f.type.value].name + " — " + e.name, text: f.text.value });
         if (!r.ok) { $("#lfErr2", b).innerHTML = h.errorBox(r.errors); return; }
-        if (f.type.value === "increment" && f.newCtc && Number(f.newCtc.value) > 0) S.saveEmployee(Object.assign({}, e, { ctc: Number(f.newCtc.value) }));
-        h.closeModal(); h.toast("Letter issued" + (f.type.value === "increment" ? " · CTC updated" : ""), "ok"); viewLetter(r.letter.id);
+        h.closeModal(); h.toast("Letter issued", "ok"); viewLetter(r.letter.id);
       });
     }, true);
   }

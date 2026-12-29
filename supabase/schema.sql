@@ -139,8 +139,9 @@ create policy records_read on public.records for select using (
 create policy records_insert_self on public.records for insert with check (
   public.my_role(company_id) is not null and (
     coll = 'audit'
-    or (coll in ('punches', 'leaves', 'acks') and emp_id = public.my_emp(company_id))
-    or (public.my_role(company_id) in ('Manager', 'Recruiter') and coll in ('jobs', 'candidates', 'interviews'))
+    or (coll in ('punches', 'leaves', 'acks', 'requisitions') and emp_id = public.my_emp(company_id))
+    or (public.my_role(company_id) in ('Manager', 'Recruiter') and coll in ('candidates', 'interviews'))
+    or (public.my_role(company_id) = 'Recruiter' and coll = 'jobs')
   )
 );
 
@@ -148,14 +149,16 @@ create policy records_update_self on public.records for update
   using (
     public.my_role(company_id) is not null and (
       (coll in ('leaves', 'acks') and emp_id = public.my_emp(company_id))
-      or (public.my_role(company_id) in ('Manager', 'Recruiter') and coll in ('jobs', 'candidates', 'interviews'))
+      or (public.my_role(company_id) in ('Manager', 'Recruiter') and coll in ('candidates', 'interviews'))
+      or (public.my_role(company_id) = 'Recruiter' and coll = 'jobs')
       or (public.my_role(company_id) = 'Manager' and coll in ('leaves', 'reviews', 'employees') and public.is_my_report(company_id, emp_id))
     )
   )
   with check (
     public.my_role(company_id) is not null and (
       (coll in ('leaves', 'acks') and emp_id = public.my_emp(company_id))
-      or (public.my_role(company_id) in ('Manager', 'Recruiter') and coll in ('jobs', 'candidates', 'interviews'))
+      or (public.my_role(company_id) in ('Manager', 'Recruiter') and coll in ('candidates', 'interviews'))
+      or (public.my_role(company_id) = 'Recruiter' and coll = 'jobs')
       or (public.my_role(company_id) = 'Manager' and coll in ('leaves', 'reviews', 'employees') and public.is_my_report(company_id, emp_id))
     )
   );
@@ -164,6 +167,7 @@ create policy records_update_self on public.records for update
 --  * only HR or the person's manager can approve/reject leave
 --  * managers may change only the leave balance on a team member's record
 --  * staff can add only app punches for themselves (machine punches come from the server)
+--  * staff can raise hiring requests (status pending) but only HR decides them
 create or replace function public.guard_records() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
@@ -179,6 +183,10 @@ begin
 
   if new.coll = 'employees' and tg_op = 'UPDATE' and (new.data - 'leave') is distinct from (old.data - 'leave') then
     raise exception 'Only HR can change employee details';
+  end if;
+
+  if new.coll = 'requisitions' and (tg_op = 'UPDATE' or coalesce(new.data ->> 'status', '') <> 'pending') then
+    raise exception 'Only HR can approve or change a hiring request';
   end if;
 
   if new.coll = 'punches' and coalesce(new.data ->> 'src', '') <> 'mobile' then

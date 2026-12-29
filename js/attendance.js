@@ -131,7 +131,8 @@
     if (errs.length) return errs;
     var days = leaveDays(l.from, l.to, data.company, data.holidays, l.half);
     if (days === 0) errs.push("Those dates are all weekly offs or holidays.");
-    var emp = E.findById(data.employees, l.empId);
+    var emp = E.findById(data.employees, l.empId), rule = HR.pol && HR.pol.leaveRules(data.company)[l.type];
+    if (rule && rule.maxAtOnce && days > rule.maxAtOnce) errs.push(LEAVE_TYPES[l.type] + " can be at most " + rule.maxAtOnce + " day(s) at a time (leave rules). Split it or use Earned leave.");
     if (emp && l.type !== "LWP") {
       var bal = (emp.leave || {})[l.type] || 0;
       var pending = (data.leaves || []).filter(function (o) { return o.empId === l.empId && o.type === l.type && o.status === "pending" && o.id !== l.id; })

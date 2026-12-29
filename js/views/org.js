@@ -66,7 +66,17 @@
 
   function roleForm(id, sectionId) {
     var d = h.D(), r0 = id ? E.findById(d.roles, id) : null;
-    var r = r0 ? JSON.parse(JSON.stringify(r0)) : { title: "", sectionId: sectionId || "", grade: "", bandwidth: { positions: 1, maxReports: 0, hoursPerWeek: 45 }, ctcMin: "", ctcMax: "", kras: [] };
+    var r = r0 ? JSON.parse(JSON.stringify(r0)) : { title: "", sectionId: sectionId || "", grade: "", bandwidth: { positions: 1, maxReports: 0, hoursPerWeek: 45 }, ctcMin: "", ctcMax: "", kras: [], kit: [] };
+    r.kit = r.kit || [];
+    var EVERY = [[0, "Once, at joining"], [1, "Every month"], [3, "Every 3 months"], [6, "Every 6 months"], [12, "Every year"], [24, "Every 2 years"], [36, "Every 3 years"]];
+    function kitHtml() {
+      return '<div class="kra-head"><b>Items issued</b> <span class="muted small">given at joining, re-issued on schedule; returnable ones are collected at exit</span><button type="button" class="link small" id="kitSuggest">Suggest for this role</button></div>' +
+        (r.kit.length ? r.kit.map(function (k, i) {
+          return '<div class="kpi-row"><input data-ki="' + i + '" data-kf="item" value="' + esc(k.item) + '" placeholder="Item"><input data-ki="' + i + '" data-kf="qty" type="number" min="1" class="short" value="' + k.qty + '" title="Quantity">' +
+            '<select data-ki="' + i + '" data-kf="every">' + EVERY.map(function (o) { return '<option value="' + o[0] + '"' + (Number(k.every) === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select>" +
+            '<label class="toggle small"><input type="checkbox" data-ki="' + i + '" data-kf="returnable"' + (k.returnable ? " checked" : "") + '> returnable</label><button type="button" class="link small" data-kidel="' + i + '">×</button></div>';
+        }).join("") : '<p class="muted small">No items for this role.</p>') + '<button type="button" class="btn btn-ghost btn-sm" id="kitAdd">+ Item</button>';
+    }
     var secs = d.sections.map(function (s) { var dp = E.findById(d.departments, s.departmentId); return [s.id, (dp ? dp.name + " › " : "") + s.name]; });
     function kraHtml() {
       var tw = r.kras.reduce(function (s, k) { return s + Number(k.weight || 0); }, 0);
@@ -85,12 +95,17 @@
       h.field("grade", "Grade", r.grade) + h.field("positions", "Approved positions *", r.bandwidth.positions, "number") +
       h.field("maxReports", "Max direct reports (span)", r.bandwidth.maxReports, "number") + h.field("hours", "Hours / week", r.bandwidth.hoursPerWeek, "number") +
       h.field("ctcMin", "CTC min (₹ lakh)", r.ctcMin ? r.ctcMin / 100000 : "", "number") + h.field("ctcMax", "CTC max (₹ lakh)", r.ctcMax ? r.ctcMax / 100000 : "", "number") + "</div>" +
-      '<div id="kras">' + kraHtml() + '</div><div id="rfErr"></div><div class="form-actions">' + (r0 ? '<button type="button" class="btn btn-ghost danger-text" id="rfDel">Delete role</button>' : "") +
+      '<div id="kras">' + kraHtml() + '</div><div id="kit">' + kitHtml() + '</div><div id="rfErr"></div><div class="form-actions">' + (r0 ? '<button type="button" class="btn btn-ghost danger-text" id="rfDel">Delete role</button>' : "") +
       '<button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Save role</button></div></form>';
     h.openModal(r0 ? "Edit role" : "New role", html, function (b) {
       function redraw() { $("#kras", b).innerHTML = kraHtml(); }
+      function kitField(t) {
+        var i = t.dataset.ki; if (i == null) return false;
+        var f = t.dataset.kf; r.kit[i][f] = f === "returnable" ? t.checked : f === "item" ? t.value : Number(t.value); return true;
+      }
+      b.addEventListener("change", function (e) { kitField(e.target); });
       b.addEventListener("input", function (e) {
-        var t = e.target, k = t.dataset.k; if (k == null) return;
+        var t = e.target, k = t.dataset.k; if (kitField(t) || k == null) return;
         if (t.dataset.kf) r.kras[k][t.dataset.kf] = t.dataset.kf === "weight" ? Number(t.value) : t.value;
         if (t.dataset.pf) r.kras[k].kpis[t.dataset.p][t.dataset.pf] = t.dataset.pf === "target" ? Number(t.value) : t.value;
         if (t.dataset.kf === "weight") $(".kra-head span", b).outerHTML = (function () { var tw = r.kras.reduce(function (s, x) { return s + Number(x.weight || 0); }, 0); return '<span class="' + (tw === 100 ? "muted" : "bad") + ' small">weights total ' + tw + "%</span>"; })();
@@ -102,6 +117,9 @@
       });
       b.addEventListener("click", function (e) {
         var t = e.target;
+        if (t.id === "kitAdd") { r.kit.push({ id: HR._internal.uid("kit"), item: "", qty: 1, every: 0, returnable: false }); $("#kit", b).innerHTML = kitHtml(); }
+        if (t.dataset.kidel != null) { r.kit.splice(+t.dataset.kidel, 1); $("#kit", b).innerHTML = kitHtml(); }
+        if (t.id === "kitSuggest") { r.kit = HR.pol.guessKit($("[name=title]", b).value || r.title); $("#kit", b).innerHTML = kitHtml(); h.toast("Suggested items loaded — edit as needed"); }
         if (t.id === "kraAdd") { r.kras.push({ id: HR._internal.uid("k"), title: "", weight: 0, kpis: [] }); redraw(); }
         if (t.dataset.kdel != null) { r.kras.splice(+t.dataset.kdel, 1); redraw(); }
         if (t.dataset.padd != null) { r.kras[+t.dataset.padd].kpis.push({ id: HR._internal.uid("p"), name: "", target: 100, unit: "%", dir: "up" }); redraw(); }
@@ -183,14 +201,15 @@
       h.select("codePattern", "Pattern", [["{PREFIX}-{SEQ}", "PREFIX-0001"], ["{PREFIX}-{BR}-{SEQ}", "PREFIX-BRANCH-0001"], ["{PREFIX}{YY}{SEQ}", "PREFIX + year + 0001"]], c.codePattern) + "</div>" +
       '<p class="hint">Next code: <b id="nextCode">' + esc(S.previewCode(h.D().branches[0] && h.D().branches[0].id)) + "</b></p>" +
       "<h3>Shift</h3><div class=\"grid2\">" + h.field("start", "Starts", sh.start, "time") + h.field("end", "Ends", sh.end, "time") + h.field("grace", "Grace (minutes)", sh.graceMin, "number") + h.field("half", "Half day below (hours)", sh.halfDayHours, "number") + "</div>" +
+      "<h3>Adding people</h3>" + '<label class="toggle"><input type="checkbox" name="locked"' + (c.peopleLocked ? " checked" : "") + '> New people join only through approved hiring requests (turn off only to load existing staff)</label>' +
       '<div id="csErr"></div><div class="form-actions"><button class="btn btn-primary">Save settings</button></div></form>';
   }
 
   HR.views.org = {
     render: function () {
-      var t = h.sub("org", "structure");
-      var body = { structure: viewStructure, roles: viewRoles, branches: viewBranches, chart: viewChart, settings: viewSettings }[t]();
-      return '<div class="view-head"><div><h2>Organization</h2></div></div>' + h.tabs("org", [["structure", "Structure"], ["roles", "Roles & KPIs"], ["branches", "Branches"], ["chart", "Org chart"], ["settings", "Settings"]], t) + body;
+      var t = h.sub("org", "structure"); if (t === "chart") t = "structure";
+      var body = { structure: viewStructure, roles: viewRoles, branches: viewBranches, settings: viewSettings }[t]();
+      return '<div class="view-head"><div><h2>Organization</h2></div><a class="btn btn-ghost btn-sm" href="#/orgchart">⧉ See the org chart</a></div>' + h.tabs("org", [["structure", "Structure"], ["roles", "Roles & KPIs"], ["branches", "Branches"], ["settings", "Settings"]], t) + body;
     },
     mount: function (el) {
       el.addEventListener("click", function (e) {
@@ -213,6 +232,7 @@
           var r = S.saveCompany({ name: f.name.value.trim(), legalName: f.legalName.value.trim(), industry: f.industry.value, weeklyOff: f.weeklyOff.value.split(",").map(Number), codePrefix: f.codePrefix.value.trim().toUpperCase(), codePattern: f.codePattern.value });
           if (!r.ok) { $("#csErr", el).innerHTML = h.errorBox(r.errors); return; }
           S.saveShift({ start: f.start.value, end: f.end.value, graceMin: Number(f.grace.value), halfDayHours: Number(f.half.value) });
+          if (!!f.locked.checked !== !!h.D().company.peopleLocked) S.lockPeople(f.locked.checked);
           h.toast("Settings saved", "ok");
         });
       }

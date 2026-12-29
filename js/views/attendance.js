@@ -115,7 +115,9 @@
       var f = $("#lf", b).elements;
       function hint() {
         var id = empId || (f.empId && f.empId.value), e = h.emp(id), n = A.leaveDays(f.from.value, f.to.value, d.company, d.holidays, !!f.half.value);
-        $("#lfHint", b).textContent = (n ? n + " working day(s)" : "") + (e && f.type.value !== "LWP" ? " · " + f.type.value + " balance " + (e.leave[f.type.value] || 0) : "");
+        var ru = HR.pol.leaveRules(d.company)[f.type.value];
+        $("#lfHint", b).textContent = (n ? n + " working day(s)" : "") + (e && f.type.value !== "LWP" ? " · " + f.type.value + " balance " + (e.leave[f.type.value] || 0) : "") +
+          (ru && ru.maxAtOnce ? " · max " + ru.maxAtOnce + " at a time" : "") + (ru && ru.notice ? " · apply " + ru.notice + " day(s) ahead" : "");
       }
       f.from.addEventListener("change", function () { if (f.to.value < f.from.value) f.to.value = f.from.value; hint(); });
       $("#lf", b).addEventListener("change", hint); hint();
@@ -124,6 +126,39 @@
         var r = S.applyLeave({ empId: empId || f.empId.value, type: f.type.value, from: f.from.value, to: f.to.value, half: !!f.half.value, reason: f.reason.value.trim() });
         if (!r.ok) { $("#lfErr", b).innerHTML = h.errorBox(r.errors); return; }
         h.closeModal(); h.toast("Leave applied · waiting for approval", "ok");
+      });
+    });
+  }
+
+  /* ---------- leave rules: how leave is credited ---------- */
+  function viewRules() {
+    var d = h.D(), R = HR.pol.leaveRules(d.company), T = HR.pol.TYPES, hr = ["HR Manager", "HR Admin"].indexOf((S.user() || {}).role) > -1;
+    var recent = d.audit.filter(function (a) { return a.action === "Leave credited" || a.action === "Edited leave rules" || a.action === "Leave adjusted"; }).slice(0, 6);
+    var next = T.map(function (t) { return { t: t, at: HR.pol.nextCreditDate(R[t]), amt: HR.pol.perCredit(R[t]) }; });
+    function num(t, k, v, step) { return '<input type="number" min="0" step="' + (step || 1) + '" class="short" data-lr="' + t + ":" + k + '" value="' + v + '"' + (hr ? "" : " disabled") + ">"; }
+    return '<div class="card info-card small">Leave is credited automatically when the app opens on or after the credit date: no one has to remember. ' +
+      "Next: " + next.map(function (n) { return "<b>+" + n.amt + " " + n.t + "</b> on " + HR.docs.fmtDay(HR.att.dkey(n.at)); }).join(" · ") + " to every active employee.</div>" +
+      '<div class="card table-wrap"><table class="lr"><thead><tr><th>Leave</th><th>Days / year</th><th>Credited</th><th>Per credit</th><th>Carry forward (max days)</th><th>Max at a time</th><th>Apply days ahead</th><th>Pro-rata for joiners</th></tr></thead><tbody>' +
+      T.map(function (t) {
+        var x = R[t];
+        return "<tr><td><b>" + HR.att.LEAVE_TYPES[t] + "</b> " + t + "</td><td>" + num(t, "perYear", x.perYear, 0.5) + "</td><td>" +
+          '<select data-lr="' + t + ':credit"' + (hr ? "" : " disabled") + ">" + Object.keys(HR.pol.CREDIT).map(function (k) { return '<option value="' + k + '"' + (x.credit === k ? " selected" : "") + ">" + k[0].toUpperCase() + k.slice(1) + "</option>"; }).join("") + "</select>" +
+          '<span class="muted small" style="display:block">' + HR.pol.CREDIT[x.credit].label + '</span></td><td class="nowrap">' + HR.pol.perCredit(x) + " day(s)</td><td>" + num(t, "carry", x.carry) + (x.carry ? "" : ' <span class="muted small">lapses 31 Dec</span>') + "</td><td>" + num(t, "maxAtOnce", x.maxAtOnce) + (x.maxAtOnce ? "" : ' <span class="muted small">no limit</span>') + "</td><td>" + num(t, "notice", x.notice) + "</td>" +
+          '<td><input type="checkbox" data-lr="' + t + ':proRata"' + (x.proRata ? " checked" : "") + (hr ? "" : " disabled") + "></td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      (hr ? '<div class="form-actions"><label class="toggle small"><input type="checkbox" id="lrPolicy" checked> Rewrite the Leave policy from these rules (staff re-acknowledge)</label><button class="btn btn-ghost" id="lrAdjust">Adjust a balance</button><button class="btn btn-primary" id="lrSave">Save rules</button></div><div id="lrErr"></div>' : "") +
+      '<h3 class="sub">How it works</h3><ul class="plain small"><li>Monthly credit adds 1/12 of the yearly days on the 1st (e.g. 18 EL a year → 1.5 on the 1st of every month).</li><li>On 1 January, anything above the carry-forward limit lapses before the new year\'s first credit.</li><li>Someone joining after the 15th starts earning from the next month; yearly credit is pro-rated to the months left.</li><li>Approved leave is deducted at approval; loss-of-pay days go to payroll automatically.</li></ul>' +
+      (recent.length ? '<h3 class="sub">Recent</h3><ul class="plain small">' + recent.map(function (a) { return "<li><b>" + esc(a.action) + "</b> · " + esc(a.detail) + ' <span class="muted">· ' + h.fmtAgo(a.at) + "</span></li>"; }).join("") + "</ul>" : "");
+  }
+  function adjustForm() {
+    h.openModal("Adjust a leave balance", '<form id="adj"><div class="grid2">' + h.select("empId", "Employee *", [["", "Select…"]].concat(active().map(function (e) { return [e.id, e.name + " · " + e.code]; })), "") +
+      h.select("type", "Leave *", HR.pol.TYPES.map(function (t) { return [t, HR.att.LEAVE_TYPES[t]]; }), "EL") + h.field("days", "Days (+ to add, − to deduct) *", "", "number", ' step="0.5" min="-60"') + h.field("note", "Reason *", "") + "</div>" +
+      '<p class="hint" id="adjHint"></p><div id="adjErr"></div><div class="form-actions"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Save</button></div></form>', function (b) {
+      var f = $("#adj", b).elements;
+      $("#adj", b).addEventListener("change", function () { var e = h.emp(f.empId.value); $("#adjHint", b).textContent = e ? "Current " + f.type.value + " balance: " + (e.leave[f.type.value] || 0) : ""; });
+      $("#adj", b).addEventListener("submit", function (ev) {
+        ev.preventDefault(); if (!f.empId.value || !Number(f.days.value)) { $("#adjErr", b).innerHTML = h.errorBox(["Pick the employee and enter the days."]); return; }
+        var r = S.adjustLeave(f.empId.value, f.type.value, Number(f.days.value), f.note.value.trim()); if (!r.ok) { $("#adjErr", b).innerHTML = h.errorBox(r.errors); return; } h.closeModal(); h.toast("Balance adjusted · logged", "ok");
       });
     });
   }
@@ -149,8 +184,8 @@
     render: function () {
       var t = h.sub("attendance", "today");
       return '<div class="view-head"><div><h2>Attendance & leave</h2><p class="muted">Machine punches become daily status, late marks and loss-of-pay days for payroll — automatically.</p></div></div>' +
-        h.tabs("attendance", [["today", "Today"], ["register", "Monthly register"], ["machines", "Machines"], ["leave", "Leave"], ["holidays", "Holidays & shift"]], t) +
-        ({ today: viewToday, register: viewRegister, machines: viewMachines, leave: viewLeave, holidays: viewHolidays })[t]();
+        h.tabs("attendance", [["today", "Today"], ["register", "Monthly register"], ["machines", "Machines"], ["leave", "Leave"], ["rules", "Leave rules"], ["holidays", "Holidays & shift"]], t) +
+        ({ today: viewToday, register: viewRegister, machines: viewMachines, leave: viewLeave, rules: viewRules, holidays: viewHolidays })[t]();
     },
     mount: function (el) {
       el.addEventListener("click", function (e) {
@@ -164,6 +199,13 @@
         if (t.dataset.dev) deviceForm(t.dataset.dev);
         if (t.dataset.sync) { var r = S.syncDevice(t.dataset.sync); h.toast("Synced · " + (r.added || 0) + " new punch(es)", "ok"); }
         if (t.id === "applyLeave") leaveForm();
+        if (t.id === "lrAdjust") adjustForm();
+        if (t.id === "lrSave") {
+          var R = HR.pol.leaveRules(h.D().company);
+          el.querySelectorAll("[data-lr]").forEach(function (x) { var k = x.dataset.lr.split(":"); R[k[0]][k[1]] = x.type === "checkbox" ? x.checked : x.tagName === "SELECT" ? x.value : Number(x.value); });
+          var r = S.saveLeaveRules(R, $("#lrPolicy", el).checked);
+          if (!r.ok) { $("#lrErr", el).innerHTML = h.errorBox(r.errors); return; } h.toast("Leave rules saved", "ok");
+        }
         if (t.dataset.lapprove) { var x = S.decideLeave(t.dataset.lapprove, true); h.toast(x.ok ? "Leave approved" : x.errors[0], x.ok ? "ok" : ""); }
         if (t.dataset.lreject) rejectForm(t.dataset.lreject);
         if (t.dataset.mp) { var p = t.dataset.mp.split("|"); regularizeForm(p[0], p[1]); }

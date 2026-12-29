@@ -37,12 +37,13 @@
   /* ---------- jobs ---------- */
   function viewJobs() {
     var d = h.D();
-    return '<div class="toolbar"><span class="muted small">Pick a role and the system fills skills, location and interview panel.</span><button class="btn btn-primary btn-sm" id="newJob">+ New job</button></div><div class="jobs">' +
+    return '<div class="toolbar"><span class="muted small">' + (hrTeam() ? "Jobs open from approved hiring requests, or pick a role and the system fills skills, location and panel." : "Need someone? Raise a hiring request; HR approves it and the job opens here.") + "</span>" +
+      (hrTeam() ? '<button class="btn btn-primary btn-sm" id="newJob">+ New job</button>' : '<button class="btn btn-primary btn-sm" id="reqHire2">Request a hire</button>') + '</div><div class="jobs">' +
       d.jobs.map(function (j) {
         var cs = d.candidates.filter(function (c) { return c.jobId === j.id; });
         var counts = STAGES.map(function (s) { var n = cs.filter(function (c) { return c.stage === s; }).length; return n ? '<span class="small"><b>' + n + "</b> " + s + "</span>" : ""; }).join("");
         var r = h.role(j.roleId);
-        return '<article class="card job"><div class="job-head"><h3>' + esc(j.title) + (j.status === "closed" ? ' <span class="chip">closed</span>' : "") + '</h3><button class="btn btn-ghost btn-sm" data-editjob="' + j.id + '">Edit</button></div>' +
+        return '<article class="card job"><div class="job-head"><h3>' + esc(j.title) + (Number(j.openings) > 1 ? ' <span class="chip">' + j.openings + " openings</span>" : "") + (j.status === "closed" ? ' <span class="chip">closed</span>' : "") + "</h3>" + (hrTeam() ? '<button class="btn btn-ghost btn-sm" data-editjob="' + j.id + '">Edit</button>' : "") + "</div>" +
           '<p class="muted small">' + esc(j.location) + " · " + esc(j.minExp) + "+ yrs" + (r && r.ctcMin ? " · " + h.lakh(r.ctcMin) + "–" + h.lakh(r.ctcMax) : "") + " · panel: " + esc(panelNames(j.panel)) + "</p>" +
           '<div class="chips">' + j.skills.map(function (s) { return '<span class="chip">' + esc(s) + "</span>"; }).join("") + "</div>" +
           '<div class="job-counts">' + (counts || '<span class="muted small">No candidates yet</span>') + "</div></article>";
@@ -278,17 +279,90 @@
       }).join("") : '<tr><td colspan="4" class="muted">No interviews booked.</td></tr>') + "</tbody></table></div>";
   }
 
+  /* ---------- hiring requests ---------- */
+  function hrTeam() { var r = (S.user() || {}).role; return r === "HR Manager" || r === "HR Admin" || r === "Recruiter"; }
+  function isHR() { var r = (S.user() || {}).role; return r === "HR Manager" || r === "HR Admin"; }
+  function planLine(p) {
+    return p.approved + " approved · " + p.filled + " in seat · " + p.hiring + " being hired" + (p.others ? " · " + p.others + " already requested" : "") + " → <b>" + p.free + " free seat(s)</b>";
+  }
+  function viewRequests() {
+    var d = h.D(), me = S.me(), mine = !isHR();
+    var list = d.requisitions.filter(function (q) { return !mine || (me && q.empId === me.id); }).sort(function (a, b) { return a.status === b.status ? (a.createdAt < b.createdAt ? 1 : -1) : a.status === "pending" ? -1 : b.status === "pending" ? 1 : 0; });
+    return '<div class="toolbar"><span class="muted small">' + (mine ? "Your hiring requests. HR approves them; the job then opens in Jobs." : "Requests from managers and staff. Approving opens the job (or adds openings) and raises the approved plan if needed.") + '</span><button class="btn btn-primary btn-sm" id="reqHire2">Request a hire</button></div>' +
+      '<div class="card table-wrap"><table><thead><tr><th>Need</th><th>Branch</th><th>Asked by</th><th>Why</th><th>Plan</th><th>Status</th><th></th></tr></thead><tbody>' +
+      (list.length ? list.map(function (q) {
+        var r = h.role(q.roleId), b = h.branch(q.branchId), p = S.reqPlan(q.roleId, q.count, q.replacesId);
+        var fit = q.status !== "pending" ? "" : p.beyond ? '<span class="warn-text">' + p.beyond + " beyond plan</span>" : '<span class="ok-text">within plan</span>';
+        return "<tr><td><b>" + q.count + " × " + esc(r ? r.title : "?") + '</b><span class="muted small" style="display:block">' + (q.replacesId ? "replacing " + esc((h.emp(q.replacesId) || {}).name || "") : "new position") + (q.neededBy ? " · by " + h.fmtShort(q.neededBy) : "") + "</span></td>" +
+          '<td class="small">' + esc(b ? b.name : "") + '</td><td class="small">' + esc(q.raisedByName || "") + '<span class="muted" style="display:block">' + h.fmtShort(q.createdAt) + '</span></td><td class="small">' + esc(q.justification) + "</td><td class=\"small\">" + fit + "</td>" +
+          '<td><span class="tag ' + (q.status === "approved" ? "ok" : q.status === "pending" ? "warn" : "") + '">' + q.status + "</span>" + (q.note ? '<span class="muted small" style="display:block">' + esc(q.note) + "</span>" : "") + "</td>" +
+          '<td class="right nowrap">' + (q.status === "pending" && isHR() ? '<button class="btn btn-primary btn-sm" data-rqok="' + q.id + '">Approve</button> <button class="link small" data-rqno="' + q.id + '">Reject</button>' : q.jobId ? '<button class="link small" data-gojobs>View job</button>' : "") + "</td></tr>";
+      }).join("") : '<tr><td colspan="7" class="muted">No hiring requests yet.</td></tr>') + "</tbody></table></div>";
+  }
+  function requestForm(preset) {
+    preset = preset || {};
+    var d = h.D(), me = S.me(), team = me ? d.employees.filter(function (e) { return e.managerId === me.id && e.status === "active"; }) : [];
+    var common = {}; team.forEach(function (e) { common[e.roleId] = (common[e.roleId] || 0) + 1; });
+    var guessRole = preset.roleId || Object.keys(common).sort(function (a, b) { return common[b] - common[a]; })[0] || "";
+    var roles = [["", "Select…"]].concat(d.roles.map(function (r) { var pth = HR.org.rolePath(r, d); return [r.id, r.title + (pth.department ? " — " + pth.department.name : "")]; }));
+    var nb = new Date(); nb.setDate(nb.getDate() + 30);
+    var html = '<form id="rqf"><div class="grid2">' + h.select("roleId", "Role needed *", roles, guessRole) + h.field("count", "How many *", preset.count || 1, "number") +
+      h.select("branchId", "Branch *", d.branches.map(function (b) { return [b.id, b.name]; }), preset.branchId || (me && me.branchId) || (d.branches[0] && d.branches[0].id)) +
+      h.select("reason", "Reason *", [["new", "New position (more work)"], ["replacement", "Replacement for someone leaving"]], preset.replacesId ? "replacement" : "new") +
+      '<div id="rqRep"></div>' + h.field("neededBy", "Needed by", HR.att.dkey(nb), "date") + "</div>" +
+      h.field("justification", "Why is this needed? *", "") + '<div id="rqPlan" class="hint"></div><div id="rqErr"></div>' +
+      '<div class="form-actions"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Send to HR</button></div></form>';
+    h.openModal("Request a hire", html, function (b) {
+      var f = $("#rqf", b).elements;
+      function rep() {
+        if (f.reason.value !== "replacement") { $("#rqRep", b).innerHTML = ""; return; }
+        var ppl = d.employees.filter(function (e) { return e.roleId === f.roleId.value; }).sort(function (a, c) { return a.status === "exited" ? -1 : c.status === "exited" ? 1 : 0; });
+        $("#rqRep", b).innerHTML = h.select("replacesId", "Replacing *", [["", "Select…"]].concat(ppl.map(function (e) { return [e.id, e.name + (e.status === "exited" ? " (left " + (e.lwd || "") + ")" : "")]; })), preset.replacesId || (ppl[0] && ppl[0].status === "exited" ? ppl[0].id : ""));
+      }
+      function plan() {
+        if (!f.roleId.value) { $("#rqPlan", b).innerHTML = ""; return; }
+        var p = S.reqPlan(f.roleId.value, f.count.value, f.replacesId && f.replacesId.value);
+        $("#rqPlan", b).innerHTML = "Plan for this role: " + planLine(p) + ". " + (p.beyond ? '<span class="warn-text">⚠ ' + p.beyond + " beyond the approved plan — HR will need to raise approved positions.</span>" : '<span class="ok-text">✓ Within the approved plan.</span>');
+      }
+      $("#rqf", b).addEventListener("change", function (e) { if (e.target.name === "reason" || e.target.name === "roleId") rep(); plan(); });
+      f.count.addEventListener("input", plan); rep(); plan();
+      $("#rqf", b).addEventListener("submit", function (e) {
+        e.preventDefault();
+        var r = S.raiseRequisition({ roleId: f.roleId.value, count: f.count.value, branchId: f.branchId.value, reason: f.reason.value, replacesId: f.replacesId ? f.replacesId.value : "", neededBy: f.neededBy.value, justification: f.justification.value });
+        if (!r.ok) { $("#rqErr", b).innerHTML = h.errorBox(r.errors); return; }
+        h.closeModal(); h.toast("Request sent to HR" + (r.plan.beyond ? " · flagged as beyond plan" : ""), "ok");
+      });
+    });
+  }
+  function decideForm(id) {
+    var q = E.findById(h.D().requisitions, id), r = h.role(q.roleId), p = S.reqPlan(q.roleId, q.count, q.replacesId);
+    h.openModal("Hiring request: " + q.count + " × " + (r ? r.title : ""), '<p>' + esc(q.raisedByName) + ": “" + esc(q.justification) + "”</p><p class=\"small\">Plan: " + planLine(p) + "</p>" +
+      (p.beyond ? '<div class="warn">Approving raises approved positions for ' + esc(r.title) + " from " + p.approved + " to " + (p.approved + p.beyond) + ".</div>" : "") +
+      h.field("note", "Note (required to reject; shared with the requester)", "") + '<div id="dqErr"></div><div class="form-actions"><button class="btn btn-ghost danger-text" id="dqNo">Reject</button><button class="btn btn-primary" id="dqOk">Approve & open job</button></div>', function (b) {
+      $("#dqOk", b).addEventListener("click", function () { var x = S.decideRequisition(id, true, $("[name=note]", b).value.trim()); if (!x.ok) { if (x.openJob) { h.closeModal(); jobForm(null, x.openJob); h.toast("Finish the job details, then save"); return; } $("#dqErr", b).innerHTML = h.errorBox(x.errors); return; } h.closeModal(); h.toast("Approved · job open: " + x.job.title, "ok"); });
+      $("#dqNo", b).addEventListener("click", function () { var x = S.decideRequisition(id, false, $("[name=note]", b).value.trim()); if (!x.ok) { $("#dqErr", b).innerHTML = h.errorBox(x.errors); return; } h.closeModal(); h.toast("Request rejected · logged"); });
+    });
+  }
+  HR.sgTypes.hirereq = {
+    label: "Hiring request", cls: "b-schedule",
+    title: function (s) { var q = E.findById(h.D().requisitions, s.reqId), r = q && h.role(q.roleId); return q && q.status === "pending" ? "Hire " + q.count + " × " + esc(r ? r.title : "") + " — asked by " + esc(q.raisedByName) : ""; },
+    change: function (s, errors) { if (errors) h.toast(errors[0]); decideForm(s.reqId); }
+  };
+
   HR.views.hiring = {
     render: function () {
-      var t = h.sub("hiring", "pipeline");
-      return '<div class="view-head"><div><h2>Hiring</h2><p class="muted">Paste a CV; the system scores, shortlists, finds slots and drafts letters.</p></div><button class="btn btn-primary btn-sm" id="addCand">+ Candidate</button></div>' +
-        h.tabs("hiring", [["pipeline", "Pipeline"], ["jobs", "Jobs"], ["interviews", "Interviews"], ["inbox", "Suggestions"]], t) +
-        ({ pipeline: viewPipeline, jobs: viewJobs, interviews: viewInterviews, inbox: function () { return h.suggestionList("hiring"); } })[t]();
+      var t = h.sub("hiring", "pipeline"), pend = h.D().requisitions.filter(function (q) { return q.status === "pending"; }).length;
+      return '<div class="view-head"><div><h2>Hiring</h2><p class="muted">Request → approval → job → candidates → offer → employee. The system scores, shortlists, finds slots and drafts letters.</p></div>' + (hrTeam() ? '<button class="btn btn-primary btn-sm" id="addCand">+ Candidate</button>' : '<button class="btn btn-primary btn-sm" id="reqHire3">Request a hire</button>') + "</div>" +
+        h.tabs("hiring", [["requests", "Requests" + (pend && isHR() ? " (" + pend + ")" : "")], ["pipeline", "Pipeline"], ["jobs", "Jobs"], ["interviews", "Interviews"], ["inbox", "Suggestions"]], t) +
+        ({ requests: viewRequests, pipeline: viewPipeline, jobs: viewJobs, interviews: viewInterviews, inbox: function () { return h.suggestionList("hiring"); } })[t]();
     },
     mount: function (el) {
-      $("#addCand", el).addEventListener("click", function () { candidateForm(); });
+      var ac = $("#addCand", el); if (ac) ac.addEventListener("click", function () { candidateForm(); });
       el.addEventListener("click", function (e) {
         var t = e.target.closest("button,[data-cid]"); if (!t) return;
+        if (t.id === "reqHire2" || t.id === "reqHire3") requestForm();
+        if (t.dataset.rqok || t.dataset.rqno) decideForm(t.dataset.rqok || t.dataset.rqno);
+        if (t.hasAttribute("data-gojobs")) HR.ui.go("hiring", "jobs");
         if (t.id === "newJob") jobForm();
         if (t.dataset.editjob) jobForm(t.dataset.editjob);
         if (t.dataset.cid) candidateDetail(t.dataset.cid);
@@ -333,5 +407,5 @@
   HR.sgTypes.offer = { label: "Offer", cls: "b-short", title: function (s) { var c = cand(s.candidateId); return c ? "Send offer to " + esc(c.name) : ""; }, change: function (s) { offerForm(s.candidateId, s.id); } };
   HR.sgTypes.onboard = { label: "Onboard", cls: "b-short", title: function (s) { var c = cand(s.candidateId); return c ? "Create employee: " + esc(c.name) : ""; }, change: function (s, errors) { onboardForm(s.candidateId, s); } };
 
-  HR.hiringUI = { jobForm: jobForm, candidateForm: candidateForm, scheduleModal: scheduleModal, offerForm: offerForm };
+  HR.hiringUI = { jobForm: jobForm, candidateForm: candidateForm, scheduleModal: scheduleModal, offerForm: offerForm, requestForm: requestForm };
 })(window.HR = window.HR || {});

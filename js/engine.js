@@ -26,7 +26,17 @@
     [/sales|business dev/i, ["B2B Sales", "CRM", "Negotiation", "Lead Generation", "Communication"]],
     [/hr|recruit|talent/i, ["Recruitment", "Onboarding", "Payroll", "Communication"]],
     [/support|service/i, ["Customer Support", "Communication", "CRM"]],
-    [/design/i, ["Figma", "CSS", "HTML"]]
+    [/design/i, ["Figma", "CSS", "HTML"]],
+    [/\bqa\b|quality assurance|test/i, ["Manual Testing", "Test Automation", "Selenium", "Bug Tracking", "SQL"]],
+    [/tech lead|engineering manager/i, ["System Design", "Code Review", "Team Leadership", "Agile", "Git"]],
+    [/product manager/i, ["Product Roadmap", "User Research", "Agile", "Analytics", "Communication"]],
+    [/operator|technician|maintenance/i, ["Machine Operation", "Safety", "5S", "Preventive Maintenance"]],
+    [/supervisor|production/i, ["Shift Planning", "Production Planning", "Safety", "5S", "Team Leadership"]],
+    [/quality inspector|quality control/i, ["Quality Inspection", "ISO 9001", "Measuring Instruments", "Documentation"]],
+    [/store ?keeper|warehouse|logistic|dispatch/i, ["Inventory", "Stock Register", "Dispatch", "Tally", "Excel"]],
+    [/purchase|procure/i, ["Vendor Management", "Negotiation", "Purchase Orders", "Excel"]],
+    [/retail|cashier|store manager|associate/i, ["Customer Service", "Billing", "POS", "Visual Merchandising", "Communication"]],
+    [/chief|ceo|head|director|managing/i, ["Leadership", "Strategy", "P&L Management", "Stakeholder Management"]]
   ];
 
   var SLOT_MIN = 60;
@@ -143,7 +153,7 @@
     if (j.minExp === "" || j.minExp == null || isNaN(j.minExp) || j.minExp < 0) errs.push("Experience must be 0 or more years.");
     if (!(j.panel || []).length) errs.push("Pick at least one interview panel member.");
     (jobs || []).forEach(function (o) {
-      if (o.id !== j.id && lc(o.title) === lc(j.title) && lc(o.location) === lc(j.location))
+      if (o.id !== j.id && o.status !== "closed" && lc(o.title) === lc(j.title) && lc(o.location) === lc(j.location))
         errs.push("Duplicate: an opening for " + o.title + " in " + o.location + " already exists.");
     });
     return errs;
@@ -218,7 +228,7 @@
   function suggestSkillsForRole(title) {
     var out = [];
     ROLE_SKILLS.forEach(function (r) { if (r[0].test(title || "")) out = out.concat(r[1]); });
-    return uniq(out);
+    return out.length ? uniq(out).slice(0, 6) : ["Communication", "Teamwork", "MS Office"];
   }
 
   HR.engine = {
