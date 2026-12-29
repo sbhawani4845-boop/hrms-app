@@ -175,23 +175,6 @@
     });
   }
 
-  /* ---------- org chart ---------- */
-  function viewChart() {
-    var d = h.D(), act = d.employees.filter(function (e) { return e.status !== "exited"; });
-    var issues = HR.org.spanIssues(d);
-    function node(e, depth) {
-      var r = h.role(e.roleId), kids = act.filter(function (x) { return x.managerId === e.id; });
-      var over = issues.some(function (i) { return i.manager.id === e.id; });
-      return '<li><div class="oc-card' + (over ? " over" : "") + '" data-emp="' + e.id + '">' + h.avatar(e.name) + '<div><b>' + esc(e.name) + '</b><span class="small muted">' + esc(r ? r.title : "") + "</span>" +
-        (kids.length ? '<span class="small">' + kids.length + " report" + (kids.length > 1 ? "s" : "") + (r && r.bandwidth.maxReports ? " / max " + r.bandwidth.maxReports : "") + "</span>" : "") + "</div></div>" +
-        (kids.length ? '<ul>' + kids.map(function (k) { return node(k, depth + 1); }).join("") + "</ul>" : "") + "</li>";
-    }
-    var roots = act.filter(function (e) { return !e.managerId || !E.findById(act, e.managerId); });
-    return '<div class="view-head"><div><p class="muted">Built from reporting lines. Click a person to open their profile.</p></div></div>' +
-      (issues.length ? '<div class="warn card">⚠ ' + issues.map(function (i) { return esc(i.manager.name) + " has " + i.reports + " direct reports; the " + esc(i.role.title) + " role allows " + i.max + "."; }).join("<br>⚠ ") + "</div>" : "") +
-      '<div class="orgchart card"><ul>' + roots.map(function (r) { return node(r, 0); }).join("") + "</ul></div>";
-  }
-
   /* ---------- settings ---------- */
   function viewSettings() {
     var c = h.D().company, sh = h.D().shifts[0];
