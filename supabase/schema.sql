@@ -85,6 +85,16 @@ language sql stable security definer set search_path = public as $$
   )
 $$;
 
+-- ---------- table access ----------
+-- Signed-in users may use the tables (the policies below decide which rows);
+-- visitors who are not signed in get nothing.
+grant usage on schema public to authenticated;
+grant select, update on public.companies to authenticated;
+grant select, update, delete on public.members to authenticated;
+grant select, insert, update, delete on public.invites to authenticated;
+grant select, insert, update, delete on public.records to authenticated;
+revoke all on public.companies, public.members, public.invites, public.records from anon;
+
 -- ---------- row level security ----------
 alter table public.companies enable row level security;
 alter table public.members   enable row level security;
